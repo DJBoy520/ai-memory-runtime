@@ -34,6 +34,8 @@ class ServerConfig(BaseModel):
             "test_runner",
         ]
     )
+    # 显式拒绝清单：即使 agent 也出现在 allowed_agents 中，denied_agents 仍优先拒绝。
+    denied_agents: List[str] = Field(default_factory=list)
     # 写侧集合选择拒绝清单（main.py 消费；默认仅 system 可带 collection_name 写入）
     create_collection_allowlist: List[str] = Field(default_factory=lambda: ["system"])
 

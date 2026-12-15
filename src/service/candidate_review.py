@@ -108,7 +108,7 @@ def list_candidates(store, project_id, limit=20):
                     message = {**message, "content": message["content"][:_MAX_EVIDENCE_CHARS],
                                "content_truncated": True, "original_characters": len(message["content"])}
                 excerpts.append(message)
-            item = {"candidate_id": row["candidate_id"], "project_id": project_id.strip(), "session_id": session_id, "operation": row["operation"], "target_memory": target, "content": row["content"], "evidence_source_ids": evidence, "evidence_messages": excerpts, "evidence_digest": _review_digest(row, session_id, evidence_messages), "extracted_spans": json.loads(row["extracted_spans"]), "state": row["state"]}
+            item = {"candidate_id": row["candidate_id"], "project_id": project_id.strip(), "session_id": session_id, "operation": row["operation"], "target_memory": target, "content": row["content"], "evidence_source_ids": evidence, "evidence_messages": excerpts, "evidence_digest": _review_digest(row, session_id, evidence_messages), "extracted_spans": json.loads(row["extracted_spans"]), "state": row["state"], "llm_confidence": row["llm_confidence"], "created_at": row["created_at"], "rationale": row["rationale"], "model_name": row["model_name"], "prompt_version": row["prompt_version"]}
             omitted = len(evidence_messages) - len(excerpts)
             if omitted:
                 item["omitted_evidence_messages"] = omitted
@@ -169,3 +169,73 @@ def approve_candidate(store, candidate_id, project_id, agent_id, expected_versio
         if cursor.rowcount != 1:
             raise ValueError("Candidate was changed concurrently")
         return {"candidate_id": candidate_id, "memory_id": memory_id, "status": "APPLIED", "projection_status": result.get("projection_status", "pending")}
+
+
+def reject_candidate(store, candidate_id, project_id, reason, agent_id):
+    """Reject a PROPOSED cognitive-distillation candidate without touching memories.
+
+    Idempotent replay: rejecting an already-REJECTED candidate returns the
+    existing terminal state with ``idempotent_replay=True``. APPLIED candidates
+    are never rejectable.
+    """
+    if not all(isinstance(x, str) and x.strip() for x in (candidate_id, project_id, agent_id)):
+        raise ValueError("candidate_id, project_id and agent_id are required")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("reason is required")
+    reason = reason.strip()
+    if len(reason) > 1000:
+        raise ValueError("reason must be at most 1000 characters")
+    candidate_id = candidate_id.strip()
+    project_id = project_id.strip()
+
+    with store.locked_write_transaction() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM curation_candidates WHERE candidate_id = ?", (candidate_id,))
+        row = cursor.fetchone()
+        if not row or row["matched_rule_id"] != "COGNITIVE_DISTILL" or row["operation"] not in ("EXTRACT", "UPDATE"):
+            raise ValueError("Candidate not found or unsupported")
+        if row["state"] == "APPLIED":
+            raise ValueError("Candidate is already applied and cannot be rejected")
+        # Reuse the approval provenance validation: one session, project match,
+        # and still-valid evidence. Rejection must not cross project boundaries.
+        _source(cursor, row, project_id)
+        if row["state"] == "REJECTED":
+            return {
+                "candidate_id": candidate_id,
+                "status": "REJECTED",
+                "rejection_reason": row["rejection_reason"] or reason,
+                "processed_at": row["processed_at"],
+                "idempotent_replay": True,
+            }
+        if row["state"] != "PROPOSED":
+            raise ValueError("Candidate is not an eligible proposal")
+
+        now = int(time.time())
+        cursor.execute(
+            "UPDATE curation_candidates SET state = 'REJECTED', rejection_reason = ?, processed_at = ? "
+            "WHERE candidate_id = ? AND state = 'PROPOSED'",
+            (reason, now, candidate_id),
+        )
+        if cursor.rowcount != 1:
+            cursor.execute(
+                "SELECT state, rejection_reason, processed_at FROM curation_candidates WHERE candidate_id = ?",
+                (candidate_id,),
+            )
+            current = cursor.fetchone()
+            if current and current["state"] == "REJECTED":
+                return {
+                    "candidate_id": candidate_id,
+                    "status": "REJECTED",
+                    "rejection_reason": current["rejection_reason"] or reason,
+                    "processed_at": current["processed_at"],
+                    "idempotent_replay": True,
+                }
+            if current and current["state"] == "APPLIED":
+                raise ValueError("Candidate is already applied and cannot be rejected")
+            raise ValueError("Candidate was changed concurrently")
+        return {
+            "candidate_id": candidate_id,
+            "status": "REJECTED",
+            "rejection_reason": reason,
+            "processed_at": now,
+        }

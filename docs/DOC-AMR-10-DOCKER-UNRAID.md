@@ -1,6 +1,6 @@
 # DOC-AMR-10 — Docker 打包与 Unraid 部署、生产切换 Runbook
 
-状态：2.1.0 起生效（首个容器化发布）。上游架构见 DOC-AMR-09（客户端接入矩阵）、docs/AGENT-ACCESS-OPERATIONS.md（身份/激活）。
+状态：2.3.0 起包含管理控制台；2.1.0 起容器化发布。上游架构见 DOC-AMR-09（客户端接入矩阵）、docs/AGENT-ACCESS-OPERATIONS.md（身份/激活）。
 本文档为公开仓库文件，统一使用占位符：Qdrant/宿主 = `192.0.2.50`、Unraid 网关域名 = `amr-unraid.example.net`；部署时以本地配置/环境变量注入真值。
 
 ## 1. 镜像设计约束
@@ -17,7 +17,7 @@
 ```bash
 docker build -f deploy/docker/Dockerfile \
   --build-arg AMR_REVISION=$(git rev-parse --short HEAD) \
-  -t ckddkk/amr:2.2.0 -t ckddkk/amr:2.2 -t ckddkk/amr:latest .
+  -t ckddkk/amr:2.3.0 -t ckddkk/amr:2.3 -t ckddkk/amr:latest .
 ```
 
 ## 1.5 一键部署（推荐路径）
@@ -30,7 +30,7 @@ AMR_MODEL_DIR=/path/to/models/bge-m3 \
 bash oneclick.sh
 ```
 
-oneclick.sh（deploy/docker/ 下）自包含：内嵌 compose 与配置模板、自动生成 TLS（独立私有 CA，SAN 含宿主 IP 与 127.0.0.1）、internal/admin token 与 claude_code/codex 两个演示 agent 凭据，然后 `docker compose up -d` 并等 healthy，最后打印 MCP 地址与令牌路径。常用参数：`AMR_DIR`（部署目录，默认 ~/amr-deploy）、`AMR_HTTP_PORT`（默认 8443）、`AMR_COLLECTION`（默认 ai_memory；**指向共享 Qdrant 时务必换名隔离**）、`AMR_VERSION`/`AMR_IMAGE`。
+oneclick.sh（deploy/docker/ 下）自包含：内嵌 compose 与配置模板、自动生成 TLS（独立私有 CA，SAN 含宿主 IP 与 127.0.0.1）、internal/admin token 与 claude_code/codex 两个演示 agent 凭据，然后 `docker compose up -d` 并等 healthy，最后打印 MCP 地址与令牌路径。常用参数：`AMR_DIR`（部署目录，默认 ~/amr-deploy）、`AMR_HTTP_PORT`（默认 8443）、`AMR_COLLECTION`（默认 ai_memory；**指向共享 Qdrant 时务必换名隔离**）、`AMR_VERSION`/`AMR_IMAGE`、`AMR_WITH_ADMIN=1`（同时启动管理控制台，HTTPS 8444，密码写入 `admin/bootstrap-password`）。
 
 ### 1.5.1 客户端信任部署 CA（必做，一次性配置）
 
@@ -76,6 +76,34 @@ curl -s -H "Authorization: Bearer $(cat tokens/claude_code.token)" https://127.0
 
 常见坑：`root.crt` 拷给客户端后改了名仍是 CRT 格式没问题，但**改存成 .pem 换行差异通常也无碍，切勿给客户端发 `server.key` 或 `root.key`**；`NODE_EXTRA_CA_CERTS` 指向的文件必须是 CA 证书本体而非证书链 `server-chain.crt`；Windows 侧工具若读系统信任库，用 certutil 导入后需重启该工具进程。
 
+### 1.6 管理控制台（可选）
+
+管理端是独立 sidecar，默认不启动：
+
+```bash
+mkdir -p admin && chmod 700 admin && chown 1000:1000 admin
+./scripts/amr-admin web init --data-dir admin --password-file /path/to/password \
+  --allow 127.0.0.1/32 --allow 192.0.2.0/24
+```
+
+在部署目录 `.env` 中设置：
+
+```bash
+AMR_VERSION=2.3.0
+AMR_ADMIN_HOST_IP=192.0.2.10
+AMR_ADMIN_PORT=8444
+AMR_ADMIN_TLS_ENABLED=1
+AMR_ADMIN_TLS_CERT_FILE=/etc/amr/secrets/tls/server-chain.crt
+AMR_ADMIN_TLS_KEY_FILE=/etc/amr/secrets/tls/server.key
+```
+
+```bash
+docker compose --profile admin up -d
+curl --cacert secrets/tls/root.crt https://192.0.2.10:8444/healthz
+```
+
+管理端复用网关证书时，证书 SAN 必须包含访问用的域名或 IP；只开内网，不做 WAN 映射。修改证书、访问列表或密码后，管理端配置会保存到 `admin/admin.json`；TLS/端口变更需重启容器生效。
+
 ## 2. 部署目录布局（Unraid /mnt/user/appdata/amr/）
 
 ```
@@ -85,6 +113,7 @@ config/remote.json      ← deploy/docker/examples/remote.container.json.example
 secrets/                ← 见 deploy/docker/examples/secrets.README.md
 data/                   ← SQLite SSOT（sessions.db）
 models/bge-m3/          ← **不随镜像/项目分发，部署者自行从官方源下载**（见下）
+admin/                  ← 管理控制台 admin.json（0700，1000:1000）
 ```
 
 **模型获取（BAAI/bge-m3，官方源自行下载，约 2.2GB）：**
@@ -160,6 +189,6 @@ SQLite 是 SSOT 账本：若第一批就直连生产数据，两台 daemon 各�
 ## 6. push 前复核清单
 - [ ] `git grep -nE '192\.168\.|djper|/home/dj' -- deploy docs scripts` 零命中
 - [ ] 镜像内 `find /app` 无 token/key/credentials 文件；`docker history` 无敏感 build-arg
-- [ ] `docker run --rm ckddkk/amr:2.1.0 python -c "import src.main"` 可导入
+- [ ] `docker run --rm ckddkk/amr:2.3.0 python -c "import src.main"` 可导入
 - [ ] compose 起停冒烟通过（写+搜同 memory_id）
 - [ ] 全量 pytest 绿

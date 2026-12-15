@@ -15,7 +15,7 @@ name: amr
 
 services:
   amr-daemon:
-    image: ckddkk/amr:${AMR_VERSION:-2.2.4}
+    image: ckddkk/amr:${AMR_VERSION:-2.3.0}
     container_name: amr-daemon
     user: "1000:1000"
     restart: unless-stopped
@@ -43,7 +43,7 @@ services:
       start_period: 240s   # BGE-M3 CPU 冷加载约 2 分钟，socket 会先于模型就绪
 
   amr-gateway:
-    image: ckddkk/amr:${AMR_VERSION:-2.2.4}
+    image: ckddkk/amr:${AMR_VERSION:-2.3.0}
     container_name: amr-gateway
     user: "1000:1000"
     restart: unless-stopped
@@ -69,6 +69,46 @@ services:
       timeout: 5s
       retries: 5
       start_period: 60s
+
+  # 可选管理控制台：docker compose --profile admin up -d
+  # 默认只绑 127.0.0.1:8080；对外部署请设置 AMR_ADMIN_HOST_IP / AMR_ADMIN_PORT / TLS。
+  amr-admin:
+    image: ckddkk/amr:${AMR_VERSION:-2.3.0}
+    container_name: amr-admin
+    user: "1000:1000"
+    restart: unless-stopped
+    profiles: ["admin"]
+    depends_on:
+      - amr-daemon
+    ports:
+      - "${AMR_ADMIN_HOST_IP:-127.0.0.1}:${AMR_ADMIN_PORT:-8080}:${AMR_ADMIN_PORT:-8080}"
+    environment:
+      AMR_ADMIN_SOCKET: /run/amr/qdrant-bge-admin.sock
+      AMR_ADMIN_TOKEN_FILE: /etc/amr/secrets/admin.token
+      AMR_ADMIN_DATA_DIR: /data/amr-admin
+      AMR_ADMIN_HOST: 0.0.0.0
+      AMR_ADMIN_PORT: ${AMR_ADMIN_PORT:-8080}
+      AMR_ADMIN_PASSWORD_FILE: /data/amr-admin/bootstrap-password
+      AMR_ADMIN_TLS_ENABLED: ${AMR_ADMIN_TLS_ENABLED:-0}
+      AMR_ADMIN_TLS_CERT_FILE: ${AMR_ADMIN_TLS_CERT_FILE:-/etc/amr/secrets/tls/server-chain.crt}
+      AMR_ADMIN_TLS_KEY_FILE: ${AMR_ADMIN_TLS_KEY_FILE:-/etc/amr/secrets/tls/server.key}
+      AMR_ADMIN_TLS_CLIENT_CA_FILE: ${AMR_ADMIN_TLS_CLIENT_CA_FILE:-}
+      AMR_ADMIN_TLS_REQUIRE_CLIENT_CERT: ${AMR_ADMIN_TLS_REQUIRE_CLIENT_CERT:-0}
+      XDG_RUNTIME_DIR: /run/amr
+      PYTHONUNBUFFERED: "1"
+    command: >
+      sh -c 'while [ ! -S /run/amr/qdrant-bge-admin.sock ]; do sleep 1; done;
+             exec python -m src.admin.web'
+    volumes:
+      - amr-run:/run/amr
+      - ./secrets:/etc/amr/secrets:ro
+      - ./admin:/data/amr-admin
+    healthcheck:
+      test: ["CMD-SHELL", "if [ \"$$AMR_ADMIN_TLS_ENABLED\" = 1 ]; then curl -kfsS https://127.0.0.1:$$AMR_ADMIN_PORT/healthz; else curl -fsS http://127.0.0.1:$$AMR_ADMIN_PORT/healthz; fi"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
 volumes:
   amr-run:

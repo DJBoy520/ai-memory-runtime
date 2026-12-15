@@ -50,3 +50,11 @@ credentials*.json
 remote*.json
 *.sqlite*
 config/config.dev.yaml
+
+# Admin web build
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Admin console state (password hash, TLS keys, access lists)
+admin/

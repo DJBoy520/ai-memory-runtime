@@ -7,3 +7,6 @@ pytest-asyncio>=0.23.0
 torch
 transformers
 tokenizers
+fastapi>=0.110
+uvicorn>=0.28
+cryptography>=42

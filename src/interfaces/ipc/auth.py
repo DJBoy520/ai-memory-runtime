@@ -50,6 +50,19 @@ def authorize_agent(config: Any, params: Optional[Dict[str, Any]] = None) -> Tup
         except (OSError, ValueError, TypeError, KeyError, UnicodeError):
             raise RpcRegistryUnavailable('active agent registry unavailable') from None
 
+    # 拒绝清单优先于允许清单（大小写不敏感）；即使 agent 同时出现在两者中也必须拒绝。
+    denied_list = getattr(getattr(config, "server", None), "denied_agents", []) or []
+    denied_agents = {
+        str(a).strip().lower()
+        for a in denied_list
+        if a is not None and str(a).strip()
+    }
+    if agent_id in denied_agents:
+        raise RpcAgentUnauthorized(
+            f"AGENT_UNAUTHORIZED: Agent '{agent_id}' is explicitly denied",
+            data={"agent_id": agent_id},
+        )
+
     if agent_id not in allowed_agents:
         raise RpcAgentUnauthorized(
             f"AGENT_UNAUTHORIZED: Unknown or untrusted agent_id '{agent_id}'",

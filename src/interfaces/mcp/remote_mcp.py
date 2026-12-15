@@ -54,7 +54,9 @@ __all__ = ["build_app"]
 
 _DEFAULT_PATH = "/mcp"
 _SERVER_NAME = "ai-memory-runtime-remote-mcp"
-_SERVER_VERSION = "1.0.0"
+from src.version import get_version
+
+_SERVER_VERSION = get_version()
 
 # 2.x 结构化错误信封：daemon 的稳定错误码 -> 公开分类/可重试性/允许的 data
 # 字段。只白名单标量字段；原始异常文本、路径、SQL、令牌一律不进入响应。

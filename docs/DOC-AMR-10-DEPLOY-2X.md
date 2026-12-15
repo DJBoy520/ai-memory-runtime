@@ -1,8 +1,7 @@
 # DOC-AMR-10: 2.x 部署与迁移（草案）
 
 日期：2026-11-16
-状态：**未部署**。本文是 2.x 的部署/迁移草案；1.x 生产仍运行在
-`main` / `release/1.x`。任何切换都需先完成本文的演练与回滚验证。
+状态：历史部署草案；2.x 已上线。容器路径见 DOC-AMR-10-DOCKER-UNRAID，2.3 管理端见 ADMIN-CONSOLE。
 
 ## 1. 拓扑
 
@@ -25,7 +24,7 @@
 
 ## 2. 前置条件
 
-1. 2.x 代码在 `release/2.x`，`VERSION=2.0.0-dev.1`（正式发布前会更新）。
+1. 2.x 代码在 `main` / `release/2.x`，`VERSION=2.3.0`。
 2. 远程依赖：`requirements-remote.txt`（`mcp==1.30.0`、`uvicorn`、`httpx`）。
 3. 服务端证书（SAN 包含客户端实际使用的 DNS 名）与私钥；私有 CA 需分发给客户端。
 4. 每个 agent 一个独立高熵令牌（`secrets.token_urlsafe(32)`，43 字符），

@@ -47,7 +47,9 @@ DEFAULT_CALL_TIMEOUT_SECONDS = float(
     os.environ.get("AMR2_BRIDGE_TIMEOUT_SECONDS", "120")
 )
 _SERVER_NAME = "ai-memory-runtime-mcp2"
-_SERVER_VERSION = "2.0.0"
+from src.version import get_version
+
+_SERVER_VERSION = get_version()
 _PROTOCOL_VERSION = "2024-11-05"
 
 

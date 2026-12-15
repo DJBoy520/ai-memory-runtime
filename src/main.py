@@ -8,6 +8,7 @@ and serves Agent RPC calls with full lifecycle and backpressure governance.
 import asyncio
 import logging
 import os
+import re
 import signal
 import sys
 import time
@@ -19,6 +20,7 @@ _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
+from src.admin import read_api
 from config.settings import check_and_fix_file_permissions, load_config
 from src.core.engine import BGEM3Engine
 from src.core.qdrant import QdrantManager
@@ -36,8 +38,8 @@ from src.interfaces.ipc.auth import authorize_agent
 from src.interfaces.ipc.errors import RpcInvalidArgument, RpcMethodNotFound, RpcNotFound
 from src.interfaces.ipc.server import DualUDSServer
 from src.service.memory_service import MemoryService
-from src.service.memory_status import normalize_status
-from src.service.candidate_review import list_candidates, approve_candidate
+from src.service.memory_status import CANONICAL_STATUSES, normalize_status
+from src.service.candidate_review import approve_candidate, list_candidates, reject_candidate
 from src.service.metrics import METRICS
 from src.service.outbox_worker import OutboxWorker
 
@@ -47,6 +49,135 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stderr)]
 )
 logger = logging.getLogger("AMR-Daemon")
+
+# Process start watermark for the admin overview uptime card.
+DAEMON_START_TIME = time.time()
+
+
+_ADMIN_MAX_LIMIT = 100
+_ADMIN_ACTOR_MAX = 128
+_ADMIN_Q_MAX = 200
+_ADMIN_TEXT_MAX = 200
+_ADMIN_REASON_MAX = 2000
+_ADMIN_REJECT_REASON_MAX = 1000
+_EVIDENCE_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _admin_required_text(params: Dict[str, Any], key: str, max_length: int = _ADMIN_TEXT_MAX) -> str:
+    value = params.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise RpcInvalidArgument(f"Parameter '{key}' is required and must be a non-empty string.")
+    value = value.strip()
+    if len(value) > max_length:
+        raise RpcInvalidArgument(f"Parameter '{key}' must be at most {max_length} characters.")
+    return value
+
+
+def _admin_optional_text(params: Dict[str, Any], key: str, max_length: int = _ADMIN_TEXT_MAX):
+    value = params.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise RpcInvalidArgument(f"Parameter '{key}' must be a string.")
+    value = value.strip()
+    if not value:
+        return None
+    if len(value) > max_length:
+        raise RpcInvalidArgument(f"Parameter '{key}' must be at most {max_length} characters.")
+    return value
+
+
+def _admin_required_int(params: Dict[str, Any], key: str, minimum: int = 1) -> int:
+    value = params.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise RpcInvalidArgument(f"Parameter '{key}' is required and must be an integer >= {minimum}.")
+    return value
+
+
+def _admin_optional_int(params: Dict[str, Any], key: str, minimum: int = 1):
+    value = params.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise RpcInvalidArgument(f"Parameter '{key}' must be an integer >= {minimum}.")
+    return value
+
+
+def _admin_actor(params: Dict[str, Any]) -> str:
+    raw = params.get("actor")
+    if raw is None:
+        return "admin"
+    if not isinstance(raw, str):
+        raise RpcInvalidArgument("Parameter 'actor' must be a non-empty string.")
+    raw = raw.strip()
+    if not raw:
+        # Mirrors `params.get("actor") or "admin"` for clients that send "".
+        return "admin"
+    if len(raw) > _ADMIN_ACTOR_MAX:
+        raise RpcInvalidArgument(f"Parameter 'actor' must be at most {_ADMIN_ACTOR_MAX} characters.")
+    return raw
+
+
+def _admin_pagination(params: Dict[str, Any], default_limit: int = 20):
+    limit = params.get("limit", default_limit)
+    if limit is None:
+        limit = default_limit
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= _ADMIN_MAX_LIMIT:
+        raise RpcInvalidArgument(
+            f"Parameter 'limit' must be an integer between 1 and {_ADMIN_MAX_LIMIT}."
+        )
+    offset = params.get("offset", 0)
+    if offset is None:
+        offset = 0
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise RpcInvalidArgument("Parameter 'offset' must be a non-negative integer.")
+    return limit, offset
+
+
+def _admin_status(params: Dict[str, Any], required: bool = True):
+    raw = params.get("status")
+    if raw is None:
+        if required:
+            raise RpcInvalidArgument("Parameter 'status' is required.")
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise RpcInvalidArgument("Parameter 'status' must be a non-empty string.")
+    normalized = normalize_status(raw)
+    if normalized not in CANONICAL_STATUSES:
+        raise RpcInvalidArgument(
+            f"Invalid status '{raw}', must be one of {sorted(CANONICAL_STATUSES)}."
+        )
+    return normalized
+
+
+def _admin_evidence_digest(params: Dict[str, Any]) -> str:
+    digest = params.get("evidence_digest")
+    if digest is None:
+        digest = params.get("expected_evidence_digest")
+    if not isinstance(digest, str) or not _EVIDENCE_DIGEST_RE.fullmatch(digest):
+        raise RpcInvalidArgument(
+            "Parameter 'evidence_digest' is required and must be 64 lowercase hex characters."
+        )
+    return digest
+
+
+async def _record_admin_audit(
+    store: Any,
+    actor: str,
+    action: str,
+    target: str,
+    detail: Any,
+) -> None:
+    """Best-effort admin audit; never turns a committed write into an RPC error."""
+    try:
+        await asyncio.to_thread(store.record_admin_audit, actor, action, target, detail)
+    except Exception:
+        logger.warning(
+            "Failed to record admin audit (action=%s, target=%s)",
+            action,
+            target,
+            exc_info=True,
+        )
 
 
 class RequestContextFilter(logging.Filter):
@@ -336,9 +467,251 @@ class AMRApplication:
                 col = params.get("collection") or (self.config.qdrant.collections[0] if self.config.qdrant.collections else "ai_memory")
                 snap = self.qdrant_manager.client.create_snapshot(col)
                 return {"collection": col, "snapshot_name": snap.name if hasattr(snap, "name") else str(snap)}
+            elif method == "admin.overview":
+                return await asyncio.to_thread(
+                    read_api.overview,
+                    self.session_store,
+                    getattr(self, "engine", None),
+                    getattr(self, "qdrant_manager", None),
+                    getattr(self, "config", None),
+                )
+            elif method == "admin.projects":
+                return await asyncio.to_thread(read_api.projects, self.session_store)
+            elif method == "admin.memories.list":
+                q = _admin_optional_text(params, "q", _ADMIN_Q_MAX)
+                project_id = _admin_optional_text(params, "project_id")
+                memory_type = _admin_optional_text(params, "type")
+                status = _admin_status(params, required=False)
+                limit, offset = _admin_pagination(params, default_limit=20)
+                return await asyncio.to_thread(
+                    read_api.list_memories,
+                    self.session_store,
+                    q,
+                    project_id,
+                    memory_type,
+                    status,
+                    limit,
+                    offset,
+                )
+            elif method == "admin.memories.get":
+                memory_id = _admin_required_text(params, "memory_id")
+                detail = await asyncio.to_thread(
+                    read_api.get_memory_detail, self.session_store, memory_id
+                )
+                if detail is None:
+                    raise RpcNotFound(
+                        f"Memory '{memory_id}' not found",
+                        data={"memory_id": memory_id},
+                    )
+                return detail
+            elif method == "admin.memories.update":
+                memory_id = _admin_required_text(params, "memory_id")
+                content = params.get("content")
+                if not isinstance(content, str) or not content.strip():
+                    raise RpcInvalidArgument(
+                        "Parameter 'content' is required and must be a non-empty string."
+                    )
+                if len(content) > 16000:
+                    raise RpcInvalidArgument("Parameter 'content' must be at most 16000 characters.")
+                if len(content.strip()) < 5:
+                    raise RpcInvalidArgument("Parameter 'content' must be at least 5 characters.")
+                expected_version = _admin_required_int(params, "expected_version")
+                change_reason = _admin_required_text(
+                    params, "change_reason", _ADMIN_REASON_MAX
+                )
+                actor = _admin_actor(params)
+                result = await self.memory_service.memory_update(
+                    memory_id=memory_id,
+                    content=content,
+                    expected_version=expected_version,
+                    change_reason=change_reason,
+                    agent_id=actor,
+                )
+                await _record_admin_audit(
+                    self.session_store,
+                    actor,
+                    "admin.memory.update",
+                    memory_id,
+                    {
+                        "version": result.get("version"),
+                        "projection_status": result.get("projection_status"),
+                        "projection_revision": result.get("projection_revision"),
+                    },
+                )
+                return result
+            elif method == "admin.memories.status":
+                memory_id = _admin_required_text(params, "memory_id")
+                status = _admin_status(params, required=True)
+                superseded_by = _admin_optional_text(params, "superseded_by")
+                raw_status = str(params.get("status", "")).strip().lower()
+                # `archived` is the legacy alias for HISTORICAL and does not
+                # require a superseding target (mirrors MemoryService).
+                if status == "HISTORICAL" and raw_status != "archived" and not superseded_by:
+                    raise RpcInvalidArgument(
+                        "Parameter 'superseded_by' is required when status is 'HISTORICAL'."
+                    )
+                actor = _admin_actor(params)
+                # `archived` is accepted as a legacy alias but still returns a
+                # canonical HISTORICAL status to the console.
+                service_status = "archived" if raw_status == "archived" else status
+                result = await self.memory_service.memory_update_status(
+                    memory_id=memory_id,
+                    new_status=service_status,
+                    superseded_by=superseded_by,
+                    agent_id=actor,
+                )
+                if result.get("previous_status") is not None:
+                    result["previous_status"] = normalize_status(result["previous_status"])
+                if result.get("current_status") is not None:
+                    result["current_status"] = normalize_status(result["current_status"])
+                await _record_admin_audit(
+                    self.session_store,
+                    actor,
+                    "admin.memory.status",
+                    memory_id,
+                    {
+                        "status": status,
+                        "superseded_by": superseded_by,
+                        "previous_status": result.get("previous_status"),
+                        "current_status": result.get("current_status"),
+                    },
+                )
+                return result
+            elif method == "admin.memories.delete":
+                memory_id = _admin_required_text(params, "memory_id")
+                reason = _admin_required_text(params, "reason", _ADMIN_REASON_MAX)
+                actor = _admin_actor(params)
+                result = await self.memory_service.memory_delete(
+                    memory_id=memory_id,
+                    agent_id=actor,
+                    reason=reason,
+                )
+                await _record_admin_audit(
+                    self.session_store,
+                    actor,
+                    "admin.memory.delete",
+                    memory_id,
+                    {
+                        "reason": reason,
+                        "status": result.get("current_status", "DELETED"),
+                    },
+                )
+                return result
+            elif method == "admin.candidates.list":
+                project_id = _admin_required_text(params, "project_id")
+                limit, _ = _admin_pagination(params, default_limit=20)
+                return await asyncio.to_thread(
+                    list_candidates, self.session_store, project_id, limit
+                )
+            elif method == "admin.candidates.approve":
+                candidate_id = _admin_required_text(params, "candidate_id")
+                project_id = _admin_required_text(params, "project_id")
+                evidence_digest = _admin_evidence_digest(params)
+                expected_version = _admin_optional_int(params, "expected_version")
+                change_reason = _admin_optional_text(
+                    params, "change_reason", _ADMIN_REASON_MAX
+                )
+                actor = _admin_actor(params)
+                result = await asyncio.to_thread(
+                    approve_candidate,
+                    self.session_store,
+                    candidate_id,
+                    project_id,
+                    actor,
+                    expected_version,
+                    change_reason,
+                    evidence_digest,
+                )
+                if not result.get("idempotent_replay"):
+                    await _record_admin_audit(
+                        self.session_store,
+                        actor,
+                        "admin.candidate.approve",
+                        candidate_id,
+                        {
+                            "candidate_id": candidate_id,
+                            "project_id": project_id,
+                            "memory_id": result.get("memory_id"),
+                            "status": result.get("status"),
+                        },
+                    )
+                return result
+            elif method == "admin.candidates.reject":
+                candidate_id = _admin_required_text(params, "candidate_id")
+                project_id = _admin_required_text(params, "project_id")
+                reason = _admin_required_text(
+                    params, "reason", _ADMIN_REJECT_REASON_MAX
+                )
+                actor = _admin_actor(params)
+                result = await asyncio.to_thread(
+                    reject_candidate,
+                    self.session_store,
+                    candidate_id,
+                    project_id,
+                    reason,
+                    actor,
+                )
+                if not result.get("idempotent_replay"):
+                    await _record_admin_audit(
+                        self.session_store,
+                        actor,
+                        "admin.candidate.reject",
+                        candidate_id,
+                        {
+                            "candidate_id": candidate_id,
+                            "project_id": project_id,
+                            "status": result.get("status"),
+                            "reason": reason,
+                        },
+                    )
+                return result
+            elif method == "admin.outbox.summary":
+                return await asyncio.to_thread(
+                    read_api.outbox_summary, self.session_store
+                )
+            elif method == "admin.sessions.list":
+                project_id = _admin_optional_text(params, "project_id")
+                agent = _admin_optional_text(params, "agent")
+                limit, offset = _admin_pagination(params, default_limit=20)
+                return await asyncio.to_thread(
+                    read_api.list_sessions,
+                    self.session_store,
+                    project_id,
+                    agent,
+                    limit,
+                    offset,
+                )
+            elif method == "admin.sessions.get":
+                session_id = _admin_required_text(params, "session_id")
+                detail = await asyncio.to_thread(
+                    read_api.get_session_detail, self.session_store, session_id
+                )
+                if detail is None:
+                    raise RpcNotFound(
+                        f"Session '{session_id}' not found",
+                        data={"session_id": session_id},
+                    )
+                return detail
+            elif method == "admin.audit.list":
+                memory_id = _admin_optional_text(params, "memory_id")
+                limit, _ = _admin_pagination(params, default_limit=50)
+                return await asyncio.to_thread(
+                    read_api.list_audit, self.session_store, memory_id, limit
+                )
+            elif method == "admin.system.info":
+                return await asyncio.to_thread(
+                    read_api.system_info,
+                    self.session_store,
+                    getattr(self, "config", None),
+                    getattr(self, "engine", None),
+                )
             elif method in ("status.metrics", "status_metrics", "admin.metrics"):
                 return METRICS.snapshot()
-            elif method in ("outbox.list_dead_letters", "outbox_list_dead_letters"):
+            elif method in (
+                "outbox.list_dead_letters",
+                "outbox_list_dead_letters",
+                "admin.outbox.dead_letters",
+            ):
                 limit = params.get("limit", 50)
                 if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
                     raise RpcInvalidArgument(f"Parameter 'limit' must be a positive integer, got {limit}")
@@ -372,7 +745,7 @@ class AMRApplication:
                         for r in rows
                     ]
                     return {"dead_letters": dead_letters, "total": len(dead_letters)}
-            elif method in ("outbox.replay", "outbox_replay"):
+            elif method in ("outbox.replay", "outbox_replay", "admin.outbox.replay"):
                 raw_task_ids = params.get("task_ids")
                 if raw_task_ids is None and "task_id" in params:
                     raw_task_ids = [params["task_id"]]

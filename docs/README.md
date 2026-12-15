@@ -14,6 +14,8 @@ AI Memory Runtime (AMR) 设计说明与参考文档。
 | [DOC-AMR-04](DOC-AMR-04-API.md) | **接口与协议契约 (API)** | UDS / MCP 接口清单与请求示例 |
 | [DOC-AMR-05](DOC-AMR-05-TST.md) | **测试验证基线 (TST)** | 测试策略、核心用例与运行方法 |
 | [DOC-AMR-06](DOC-AMR-06-MULTI-AGENT-INTEGRATION.md) | **客户端接入指南** | Hermes、OpenClaw 等客户端配置方法 |
+| [OPERATIONS](OPERATIONS.md) | **部署与运维手册** | 本机安装、配置、管理 CLI、备份恢复、故障排查、多实例边界 |
+| [ADMIN-CONSOLE](ADMIN-CONSOLE.md) | **管理控制台** | 2.3.0 管理端架构、认证、TLS、IP 白/黑名单、HTTP API 与 CLI |
 
 ---
 
@@ -28,7 +30,9 @@ AI Memory Runtime (AMR) 设计说明与参考文档。
 | [HANDOFF-20261116-AMR2](HANDOFF-20261116-AMR2.md) | **2.x 会话交接**：分支/提交、已完成模块、测试命令、未完成项、风险与后续顺序 |
 | [DOC-AMR-08](DOC-AMR-08-VERSIONING.md) | 1.x / 2.x 版本线与 v5 历史标签的关系 |
 | [DOC-AMR-09](DOC-AMR-09-CLIENT-2X.md) | 2.x 客户端接入契约、错误码、spool 语义 |
-| [DOC-AMR-10](DOC-AMR-10-DEPLOY-2X.md) | 2.x 部署、systemd、迁移与回滚草案 |
+| [DOC-AMR-10](DOC-AMR-10-DEPLOY-2X.md) | 2.x 部署、systemd、迁移与回滚 |
+| [DOC-AMR-10-DOCKER-UNRAID](DOC-AMR-10-DOCKER-UNRAID.md) | Docker / Unraid 镜像构建、部署与切换 runbook |
+| [CHANGELOG](../CHANGELOG.md) | 版本变更记录 |
 
 ---
 

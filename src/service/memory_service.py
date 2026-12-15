@@ -1078,6 +1078,7 @@ class MemoryService:
         memory_id: str,
         new_status: str,
         superseded_by: Optional[str] = None,
+        agent_id: str = "system",
     ) -> Dict[str, Any]:
         """
         记忆状态流转 (统一分派 store.change_memory_status)
@@ -1096,7 +1097,7 @@ class MemoryService:
             self.session_store.change_memory_status,
             memory_id=memory_id,
             new_status=canonical,
-            actor="system",
+            actor=agent_id or "system",
             superseded_by=superseded_by,
         )
 
@@ -1481,4 +1482,3 @@ class MemoryService:
         if "projection_status" not in res:
             res["projection_status"] = "pending"
         return res
-

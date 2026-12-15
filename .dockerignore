@@ -47,3 +47,11 @@ deploy/
 scripts/
 .claude/
 .zcode/
+
+# Admin web deps (built in node stage)
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Admin console state
+admin/

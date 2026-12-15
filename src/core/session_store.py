@@ -27,6 +27,90 @@ from src.core.idempotency import canonical_json, compute_request_digest
 from src.service.memory_status import CANONICAL_STATUSES, is_status, normalize_status
 
 
+_ADMIN_AUDIT_DETAIL_MAX_BYTES = 4096
+_ADMIN_AUDIT_STRING_MAX = 512
+_ADMIN_AUDIT_LIST_MAX = 50
+_ADMIN_AUDIT_DEPTH_MAX = 4
+_ADMIN_AUDIT_KEY_MAX = 128
+_ADMIN_AUDIT_ACTOR_MAX = 128
+_ADMIN_AUDIT_ACTION_MAX = 128
+_ADMIN_AUDIT_TARGET_MAX = 256
+
+# 这些键（或其子串）一律不进入管理审计：正文、凭证、令牌、私钥、Cookie。
+_ADMIN_AUDIT_SENSITIVE_KEY_PARTS = (
+    "content",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "private_key",
+    "key_pem",
+    "cert_pem",
+    "credential",
+    "authorization",
+    "cookie",
+    "csrf",
+)
+
+
+def _admin_audit_key_is_sensitive(key: Any) -> bool:
+    normalized = "".join(
+        ch if (ch.isalnum() or ch == "_") else "_" for ch in str(key).lower()
+    )
+    return any(part in normalized for part in _ADMIN_AUDIT_SENSITIVE_KEY_PARTS)
+
+
+def _sanitize_admin_detail(value: Any, depth: int = 0) -> Any:
+    """递归脱敏管理审计 detail：去敏感键、限深度、限字符串/数组长度。"""
+    if depth > _ADMIN_AUDIT_DEPTH_MAX:
+        return "...[truncated]"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= _ADMIN_AUDIT_STRING_MAX else (
+            value[:_ADMIN_AUDIT_STRING_MAX] + "...[truncated]"
+        )
+    if isinstance(value, dict):
+        sanitized: Dict[str, Any] = {}
+        for key, item in list(value.items())[:_ADMIN_AUDIT_LIST_MAX]:
+            if _admin_audit_key_is_sensitive(key):
+                continue
+            clean_key = str(key)[:_ADMIN_AUDIT_KEY_MAX]
+            sanitized[clean_key] = _sanitize_admin_detail(item, depth + 1)
+        return sanitized
+    if isinstance(value, (list, tuple, set)):
+        return [
+            _sanitize_admin_detail(item, depth + 1)
+            for item in list(value)[:_ADMIN_AUDIT_LIST_MAX]
+        ]
+    return str(value)[:_ADMIN_AUDIT_STRING_MAX]
+
+
+def _encode_admin_audit_detail(detail: Any) -> tuple:
+    """返回 (脱敏后的 Python 对象, 限长后的 JSON 字符串)。"""
+    if isinstance(detail, str):
+        text = detail.strip()
+        if text:
+            try:
+                detail = json.loads(text)
+            except (TypeError, ValueError):
+                detail = text
+    sanitized = _sanitize_admin_detail(detail if detail is not None else {})
+    encoded = json.dumps(sanitized, ensure_ascii=False, separators=(",", ":"), default=str)
+    if len(encoded.encode("utf-8")) > _ADMIN_AUDIT_DETAIL_MAX_BYTES:
+        fallback: Dict[str, Any] = {
+            "truncated": True,
+            "original_bytes": len(encoded.encode("utf-8")),
+        }
+        if isinstance(sanitized, dict):
+            fallback["keys"] = sorted(str(k) for k in sanitized.keys())[:20]
+        sanitized = fallback
+        encoded = json.dumps(sanitized, ensure_ascii=False, separators=(",", ":"))
+    return sanitized, encoded
+
+
 CREATE_TABLES_SQL = """
 -- 1. 兼容原版的 sessions 主表
 CREATE TABLE IF NOT EXISTS sessions (
@@ -270,6 +354,19 @@ CREATE TABLE IF NOT EXISTS memory_audit_log (
     timestamp INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_mem_audit ON memory_audit_log(memory_id, timestamp);
+
+-- 9.1 管理端审计日志表 (admin console actions)
+-- 只记录动作与目标；detail 由 record_admin_audit 脱敏并限长，绝不保存记忆正文/令牌。
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT,
+    detail TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON admin_audit_log(target, created_at DESC);
 
 -- 10. 幂等控制表 (RFC v5.2 §1: idempotency_keys)
 CREATE TABLE IF NOT EXISTS idempotency_keys (
@@ -572,6 +669,20 @@ class SessionStore:
                 completed_at INTEGER
             );
         """)
+
+        # 管理端审计表：旧库增量创建（幂等；CREATE_TABLES_SQL 亦会兜底）
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admin_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target TEXT,
+                detail TEXT,
+                created_at INTEGER NOT NULL
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at DESC);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_admin_audit_target ON admin_audit_log(target, created_at DESC);")
 
     def _migrate_schema_v5(self, cursor: sqlite3.Cursor) -> None:
         """
@@ -2189,6 +2300,55 @@ class SessionStore:
                 )
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
+
+    def record_admin_audit(
+        self,
+        actor: str,
+        action: str,
+        target: Optional[str] = None,
+        detail: Any = None,
+    ) -> Dict[str, Any]:
+        """记录一条管理端审计（admin console）。
+
+        约束：
+        - actor/action 必填并限长；target 可选并限长；
+        - detail 只保留可审计的元数据，递归剔除 content/token/secret/password/
+          api_key/private_key/cookie 等敏感键，字符串与集合长度、JSON 总字节数均限长；
+        - 该表绝不保存记忆正文、令牌或私钥。
+        """
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("actor must be a non-empty string")
+        if not isinstance(action, str) or not action.strip():
+            raise ValueError("action must be a non-empty string")
+        clean_actor = actor.strip()[:_ADMIN_AUDIT_ACTOR_MAX]
+        clean_action = action.strip()[:_ADMIN_AUDIT_ACTION_MAX]
+        if target is not None:
+            if not isinstance(target, str):
+                raise ValueError("target must be a string or None")
+            clean_target = target.strip()[:_ADMIN_AUDIT_TARGET_MAX] or None
+        else:
+            clean_target = None
+
+        sanitized, encoded = _encode_admin_audit_detail(detail)
+        now = int(time.time())
+        with self.locked_write_transaction() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO admin_audit_log (actor, action, target, detail, created_at)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (clean_actor, clean_action, clean_target, encoded, now),
+            )
+            audit_id = cursor.lastrowid
+        return {
+            "id": audit_id,
+            "actor": clean_actor,
+            "action": clean_action,
+            "target": clean_target,
+            "detail": sanitized,
+            "created_at": now,
+        }
 
     def checkpoint(self, mode: str = "PASSIVE") -> None:
         """

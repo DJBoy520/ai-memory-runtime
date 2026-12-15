@@ -10,12 +10,14 @@ umask 077
 
 # ---------- 参数 ----------
 AMR_DIR="${AMR_DIR:-$HOME/amr-deploy}"
-AMR_VERSION="${AMR_VERSION:-2.2.4}"
+AMR_VERSION="${AMR_VERSION:-2.3.0}"
 AMR_IMAGE="${AMR_IMAGE:-ckddkk/amr}"
 AMR_QDRANT_URL="${AMR_QDRANT_URL:?需要 AMR_QDRANT_URL，例如 http://192.0.2.50:6333}"
 AMR_QDRANT_API_KEY="${AMR_QDRANT_API_KEY:?需要 AMR_QDRANT_API_KEY}"
 AMR_COLLECTION="${AMR_COLLECTION:-ai_memory}"        # 全新 Qdrant 用默认；指向共享 Qdrant 时务必换名隔离
 AMR_HTTP_PORT="${AMR_HTTP_PORT:-8443}"               # 宿主端口（容器内固定 8443）
+AMR_WITH_ADMIN="${AMR_WITH_ADMIN:-0}"               # 1 = 同时启动管理控制台（HTTPS 8444）
+AMR_ADMIN_PORT="${AMR_ADMIN_PORT:-8444}"
 AMR_MODEL_DIR="${AMR_MODEL_DIR:?需要 AMR_MODEL_DIR（BGE-M3 模型目录，官方源下载，见文末提示）}"
 AMR_CN="${AMR_CN:-amr-local.example.net}"
 AMR_IP="${AMR_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"; AMR_IP="${AMR_IP:-127.0.0.1}"
@@ -32,7 +34,8 @@ command -v openssl >/dev/null || { echo '需要 openssl' >&2; exit 1; }
 }
 
 # ---------- 目录 ----------
-mkdir -p "$AMR_DIR"/{config,secrets/tls,data,tokens}
+mkdir -p "$AMR_DIR"/{config,secrets/tls,data,tokens,admin}
+chmod 700 "$AMR_DIR/admin"
 cd "$AMR_DIR"
 
 # ---------- TLS：自包含私有 CA + 叶子（SAN=域名+宿主IP+本机回环） ----------
@@ -71,6 +74,27 @@ cat > secrets/credentials.json <<EOF2
 EOF2
 printf '%s' "$TOK_CLAUDE" > tokens/claude_code.token
 printf '%s' "$TOK_CODEX" > tokens/codex.token
+
+# ---------- 管理控制台（可选） ----------
+if [ "$AMR_WITH_ADMIN" = "1" ]; then
+  chmod 700 admin
+  if [ ! -f admin/bootstrap-password ]; then
+    openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32 > admin/bootstrap-password
+    chmod 600 admin/bootstrap-password
+  fi
+  export AMR_ADMIN_HOST_IP="$AMR_IP"
+  export AMR_ADMIN_PORT
+  export AMR_ADMIN_TLS_ENABLED=1
+  export AMR_ADMIN_ALLOW_CIDRS="127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  cat > "$AMR_DIR/.env" <<EOF2
+AMR_VERSION=$AMR_VERSION
+AMR_ADMIN_HOST_IP=$AMR_IP
+AMR_ADMIN_PORT=$AMR_ADMIN_PORT
+AMR_ADMIN_TLS_ENABLED=1
+AMR_ADMIN_ALLOW_CIDRS=$AMR_ADMIN_ALLOW_CIDRS
+EOF2
+  chmod 600 "$AMR_DIR/.env"
+fi
 
 # ---------- daemon 配置 ----------
 cat > config/config.yaml <<EOF2
@@ -179,23 +203,65 @@ services:
       timeout: 5s
       retries: 5
       start_period: 60s
+  amr-admin:
+    image: ${AMR_IMAGE}:${AMR_VERSION}
+    profiles: ["admin"]
+    user: "1000:1000"
+    restart: unless-stopped
+    depends_on:
+      - amr-daemon
+    ports:
+      - "${AMR_ADMIN_HOST_IP:-127.0.0.1}:${AMR_ADMIN_PORT:-8444}:${AMR_ADMIN_PORT:-8444}"
+    environment:
+      AMR_ADMIN_SOCKET: /run/amr/qdrant-bge-admin.sock
+      AMR_ADMIN_TOKEN_FILE: /etc/amr/secrets/admin.token
+      AMR_ADMIN_DATA_DIR: /data/amr-admin
+      AMR_ADMIN_HOST: 0.0.0.0
+      AMR_ADMIN_PORT: ${AMR_ADMIN_PORT:-8444}
+      AMR_ADMIN_PASSWORD_FILE: /data/amr-admin/bootstrap-password
+      AMR_ADMIN_ALLOW_CIDRS: ${AMR_ADMIN_ALLOW_CIDRS:-127.0.0.1/32,::1/128}
+      AMR_ADMIN_TLS_ENABLED: ${AMR_ADMIN_TLS_ENABLED:-0}
+      AMR_ADMIN_TLS_CERT_FILE: /etc/amr/secrets/tls/server-chain.crt
+      AMR_ADMIN_TLS_KEY_FILE: /etc/amr/secrets/tls/server.key
+      XDG_RUNTIME_DIR: /run/amr
+      PYTHONUNBUFFERED: "1"
+    command: >
+      sh -c 'while [ ! -S /run/amr/qdrant-bge-admin.sock ]; do sleep 1; done;
+             exec python -m src.admin.web'
+    volumes:
+      - amr-run:/run/amr
+      - ./secrets:/etc/amr/secrets:ro
+      - ./admin:/data/amr-admin
+    healthcheck:
+      test: ["CMD-SHELL", "if [ \"$$AMR_ADMIN_TLS_ENABLED\" = 1 ]; then curl -kfsS https://127.0.0.1:$$AMR_ADMIN_PORT/healthz; else curl -fsS http://127.0.0.1:$$AMR_ADMIN_PORT/healthz; fi"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 volumes:
   amr-run:
 EOF2
 
 # ---------- 权限 ----------
 CHOWN_UID="${AMR_CHOWN_UID:-1000}"
-if command -v chown >/dev/null; then chown -R "$CHOWN_UID:$CHOWN_UID" config secrets data 2>/dev/null || true; fi
-chmod 700 config secrets
-find config secrets -type f -exec chmod 600 {} \;
+if command -v chown >/dev/null; then chown -R "$CHOWN_UID:$CHOWN_UID" config secrets data admin 2>/dev/null || true; fi
+chmod 700 config secrets admin
+find config secrets admin -type f -exec chmod 600 {} \;
 
 # ---------- 启动 + 等健康 ----------
-docker compose up -d
+COMPOSE_PROFILE_ARGS=()
+if [ "$AMR_WITH_ADMIN" = "1" ]; then COMPOSE_PROFILE_ARGS=(--profile admin); fi
+docker compose "${COMPOSE_PROFILE_ARGS[@]}" up -d
 echo "等待容器 healthy（模型 CPU 冷加载最长约 2 分钟）……"
 for i in $(seq 1 60); do
   GW="$(docker compose ps -q amr-gateway | head -1)"
   DM="$(docker compose ps -q amr-daemon | head -1)"
-  if [ -n "$GW" ] && [ -n "$DM" ] \
+  ADMIN_OK=1
+  if [ "$AMR_WITH_ADMIN" = "1" ]; then
+    AD="$(docker compose ps -q amr-admin | head -1)"
+    if [ -z "$AD" ] || [ "$(docker inspect -f '{{.State.Health.Status}}' "$AD" 2>/dev/null)" != healthy ]; then ADMIN_OK=0; fi
+  fi
+  if [ -n "$GW" ] && [ -n "$DM" ] && [ "$ADMIN_OK" = 1 ] \
      && [ "$(docker inspect -f '{{.State.Health.Status}}' "$GW")" = healthy ] \
      && [ "$(docker inspect -f '{{.State.Health.Status}}' "$DM")" = healthy ]; then
     break
@@ -209,6 +275,9 @@ echo "================ READY ================"
 echo "HTTPS MCP : https://127.0.0.1:${AMR_HTTP_PORT}/mcp （LAN 内用 https://${AMR_IP}:${AMR_HTTP_PORT}/mcp）"
 echo "集合      : $AMR_COLLECTION"
 echo "agent 令牌: $AMR_DIR/tokens/claude_code.token / tokens/codex.token"
+if [ "$AMR_WITH_ADMIN" = "1" ]; then
+  echo "管理控制台: https://${AMR_IP}:${AMR_ADMIN_PORT} （密码文件: $AMR_DIR/admin/bootstrap-password；首次登录后请改密并删除该文件）"
+fi
 echo "客户端 CA : $AMR_DIR/secrets/tls/root.crt —— 客户端必须信任它，任何客户端都不要关证书校验"
 echo "  信任方式(三选一, 详见 DOC-AMR-10 §1.5.1):"
 echo "    A 系统信任库(推荐, 同机一次到位):"
