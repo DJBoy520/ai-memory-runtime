@@ -4,7 +4,7 @@
 
 AMR 是一个本地优先的多 Agent 记忆运行时。它把项目决策、规范和事实写入本机 SQLite，异步投影到 Qdrant 做语义检索，再通过 MCP 提供给 Claude Code、Codex、OpenClaw、Hermes、OpenCode、DSH 等客户端。换 Agent 不丢上下文，数据留在自己的机器上。
 
-[![Release](https://img.shields.io/github/v/release/DJBoy520/ai-memory-runtime?label=release)](https://github.com/DJBoy520/ai-memory-runtime/releases)
+[![Release](https://img.shields.io/github/v/tag/DJBoy520/ai-memory-runtime?label=release)](https://github.com/DJBoy520/ai-memory-runtime/releases)
 [![Docker](https://img.shields.io/badge/docker-ckddkk%2Famr-2496ED?logo=docker)](https://hub.docker.com/r/ckddkk/amr)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DJBoy520/ai-memory-runtime/blob/main/LICENSE)
 
