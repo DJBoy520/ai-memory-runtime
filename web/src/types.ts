@@ -40,6 +40,7 @@ export interface OutboxSummary {
 }
 
 export interface Overview {
+  backup?: { state: string; lastSuccess?: number; memories?: number; collections?: number };
   version?: string;
   generatedAt?: number;
   uptimeSeconds?: number;

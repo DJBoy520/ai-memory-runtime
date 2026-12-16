@@ -23,7 +23,7 @@ def test_merge_and_live_restart_classification(tmp_path: Path) -> None:
         {"search.default_score_threshold": 0.6, "model.max_batch": 32}, cfg
     )
     assert normalized["search.default_score_threshold"] == 0.6
-    assert restart == ["model.max_batch"]
+    assert restart == []
     save_overrides(normalized, overrides)
     loaded = load_config_with_overrides(cfg_file, overrides)
     assert loaded.search.default_score_threshold == 0.6

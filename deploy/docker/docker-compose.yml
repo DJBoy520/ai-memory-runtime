@@ -15,7 +15,7 @@ name: amr
 
 services:
   amr-daemon:
-    image: ckddkk/amr:${AMR_VERSION:-2.5.0}
+    image: ckddkk/amr:${AMR_VERSION:-2.6.0}
     container_name: amr-daemon
     user: "1000:1000"
     restart: unless-stopped
@@ -47,7 +47,7 @@ services:
       start_period: 240s   # BGE-M3 CPU 冷加载约 2 分钟，socket 会先于模型就绪
 
   amr-gateway:
-    image: ckddkk/amr:${AMR_VERSION:-2.5.0}
+    image: ckddkk/amr:${AMR_VERSION:-2.6.0}
     container_name: amr-gateway
     user: "1000:1000"
     restart: unless-stopped
@@ -79,7 +79,7 @@ services:
   # 可选管理控制台：docker compose --profile admin up -d
   # 默认只绑 127.0.0.1:8080；对外部署请设置 AMR_ADMIN_HOST_IP / AMR_ADMIN_PORT / TLS。
   amr-admin:
-    image: ckddkk/amr:${AMR_VERSION:-2.5.0}
+    image: ckddkk/amr:${AMR_VERSION:-2.6.0}
     container_name: amr-admin
     user: "1000:1000"
     restart: unless-stopped

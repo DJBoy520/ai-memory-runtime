@@ -549,3 +549,17 @@ def test_spa_history_fallback(tmp_path: Path) -> None:
 
     assert client.get("/missing.js").status_code == 404
     assert client.get("/api/unknown").status_code == 404
+
+
+def test_overview_only_exposes_backup_health(api, tmp_path, monkeypatch):
+    import time
+    monkeypatch.setenv("AMR_BACKUP_STATUS_DIR", str(tmp_path))
+    client = api[0]
+    assert client.get("/api/overview").json()["backup"]["state"] == "missing"
+    (tmp_path / "last.json").write_text(json.dumps({
+        "last_success": int(time.time()), "interval": 86400,
+        "state": "ok", "private": "sensitive-path", "memories": 42, "collections": 2
+    }))
+    response = client.get("/api/overview")
+    assert "sensitive-path" not in response.text
+    assert response.json()["backup"]["memories"] == 42

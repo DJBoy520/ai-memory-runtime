@@ -1,6 +1,6 @@
 # AMR 管理控制台（2.3.0）设计与接口契约
 
-状态：2.5.0 已实现。管理控制台是**人类运维入口**，不替代 Agent 使用的 MCP。
+状态：2.6.0 已实现。管理控制台是**人类运维入口**，不替代 Agent 使用的 MCP。
 daemon 继续保持零 TCP、单写者；控制台是独立 sidecar，通过 admin UDS 访问 daemon。
 
 ## 1. 边界
@@ -176,3 +176,7 @@ Unraid 生产：`AMR_ADMIN_HOST_IP=192.0.2.10`，HTTPS 8444，复用 `server-cha
 `GET /api/config` 返回保存修订号 `version`、待重启键 `restart_required` 和各字段的保存值 `value`、运行值 `effective`、差异标志 `pending`。密钥的两个值均不回显。Web 保存时提交 `expected_version`。版本冲突后刷新再提交。重启后刷新即可核对已加载的值。独立提炼脚本使用自己的配置文件，Web 只读展示 daemon 的提炼设置。
 
 Agent 和配置写请求成功后，`audit_recorded=false` 表示未确认审计写入。请保管新凭据并核对审计记录，避免再次轮换。当前不会自动补写。
+
+## 2.6 热加载与备份
+
+总览从可选备份服务的只读状态目录获取上次成功时间、记忆及集合数量。系统配置新增 8 个可热加载字段。详见[在线调整和恢复演练](RELEASE-2.6.md)。

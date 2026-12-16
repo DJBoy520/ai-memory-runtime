@@ -217,6 +217,24 @@ export default function Dashboard() {
         </Card>
       ) : (
         <>
+          {overview.backup ? (
+            <Alert
+              className="page-alert"
+              showIcon
+              type={overview.backup.state === 'ok' ? 'success' : 'warning'}
+              message={
+                <Space wrap>
+                  <strong>{overview.backup.state === 'ok' ? '自动备份已校验'
+                    : overview.backup.state === 'failed' ? '自动备份失败，请检查备份服务'
+                    : overview.backup.state === 'overdue' ? '自动备份已逾期'
+                    : '尚未确认自动备份，请检查备份服务'}</strong>
+                  {overview.backup.lastSuccess ? (
+                    <span>最近成功于 {formatDateTime(overview.backup.lastSuccess)} · {overview.backup.memories} 条记忆 · {overview.backup.collections} 个集合</span>
+                  ) : null}
+                </Space>
+              }
+            />
+          ) : null}
           {overview.degraded.length ? (
             <Alert
               type="warning"

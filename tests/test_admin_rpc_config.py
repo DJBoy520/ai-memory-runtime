@@ -47,32 +47,32 @@ async def test_config_get_update_and_live_apply(tmp_path: Path):
         {
             "updates": {
                 "search.default_score_threshold": 0.61,
-                "model.max_batch": 24,
+                "model.max_token_length": 2048,
             },
             "actor": "admin",
         },
     )
     assert "search.default_score_threshold" in result["updated"]
-    assert "model.max_batch" in result["restart_required"]
+    assert "model.max_token_length" in result["restart_required"]
     assert cfg.search.default_score_threshold == 0.61
     assert service.config.search.default_score_threshold == 0.61
     saved = json.loads(Path(app.config_overrides_path).read_text())
     assert saved["search"]["default_score_threshold"] == 0.61
-    assert saved["model"]["max_batch"] == 24
-    assert cfg.model.max_batch == 16
+    assert saved["model"]["max_token_length"] == 2048
+    assert cfg.model.max_token_length == 8192
     view2 = await app.dispatch_admin_rpc("admin.config.get", {})
     fields = {f["key"]:f for f in view2["fields"]}
-    assert fields["model.max_batch"]["effective"] == 16
-    assert fields["model.max_batch"]["value"] == 24
-    assert fields["model.max_batch"]["pending"]
+    assert fields["model.max_token_length"]["effective"] == 8192
+    assert fields["model.max_token_length"]["value"] == 2048
+    assert fields["model.max_token_length"]["pending"]
     assert not fields["search.default_score_threshold"]["pending"]
-    assert view2["restart_required"] == ["model.max_batch"]
+    assert view2["restart_required"] == ["model.max_token_length"]
     assert view2["version"] > view["version"]
     with pytest.raises(ValueError, match="version"):
         await app.dispatch_admin_rpc("admin.config.update", {
-            "updates":{"model.max_batch": 30}, "expected_version": view["version"]})
+            "updates":{"model.max_token_length": 1024}, "expected_version": view["version"]})
     reverted = await app.dispatch_admin_rpc("admin.config.update", {
-        "updates":{"model.max_batch": 16}, "expected_version": view2["version"]})
+        "updates":{"model.max_token_length": 8192}, "expected_version": view2["version"]})
     assert not reverted["restart_required"]
     service.close()
     store.close()

@@ -22,6 +22,35 @@ DEFAULT_VECTOR_SIZE = 1024
 DEFAULT_DISTANCE = models.Distance.COSINE
 
 
+class _ClientView:
+    """Borrow the current transport for one synchronous operation, including direct callers."""
+    def __init__(self, manager):
+        self.manager = manager
+
+    def __getattr__(self, name):
+        manager = self.manager
+        attr = getattr(manager._client, name)
+        if not callable(attr):
+            return attr
+
+        def invoke(*args, **kwargs):
+            with manager._lock:
+                client = manager._client
+                manager._users[client] = manager._users.get(client, 0) + 1
+            try:
+                return getattr(client, name)(*args, **kwargs)
+            finally:
+                with manager._lock:
+                    manager._users[client] -= 1
+                    last = not manager._users[client]
+                    if last:
+                        del manager._users[client]
+                    retired = last and client is not manager._client
+                if retired:
+                    manager.dispose(client)
+        return invoke
+
+
 class QdrantManager:
     """
     Qdrant 数据库管理器（单例模式）
@@ -53,6 +82,7 @@ class QdrantManager:
             if client is not None and self._client != client:
                 with self._lock:
                     self._client = client
+                    self._view = None
                     if auto_init_collections:
                         self.ensure_standard_collections()
             return
@@ -75,17 +105,9 @@ class QdrantManager:
             self.prefer_grpc = getattr(self.config, "prefer_grpc", True)
             self.collections = getattr(self.config, "collections", STANDARD_COLLECTIONS)
 
-            if client is not None:
-                self._client = client
-            else:
-                client_kwargs: Dict[str, Any] = {
-                    "url": self.url,
-                    "timeout": self.timeout,
-                    "prefer_grpc": self.prefer_grpc,
-                }
-                if self.api_key:
-                    client_kwargs["api_key"] = self.api_key
-                self._client = QdrantClient(**client_kwargs)
+            self._users = {}
+            self._view = None if client is not None else _ClientView(self)
+            self._client = client if client is not None else self._connect(self.timeout, self.prefer_grpc)
 
             self._initialized = True
 
@@ -120,7 +142,41 @@ class QdrantManager:
 
     @property
     def client(self) -> QdrantClient:
-        return self._client
+        return self._view if self._view is not None else self._client
+
+    def _connect(self, timeout, prefer_grpc):
+        options = dict(url=self.url, timeout=timeout, prefer_grpc=prefer_grpc)
+        if self.api_key:
+            options["api_key"] = self.api_key
+        return QdrantClient(**options)
+
+    @staticmethod
+    def dispose(client):
+        try:
+            client.close()
+        except Exception:
+            logger.warning("Failed to close a retired Qdrant connection")
+
+    def prepare_transport(self, timeout, prefer_grpc):
+        if self._view is None:
+            raise ValueError("Embedded Qdrant has no remote transport settings")
+        candidate = None
+        try:
+            candidate = self._connect(timeout, prefer_grpc)
+            candidate.get_collections()
+            return candidate
+        except Exception:
+            if candidate is not None:
+                self.dispose(candidate)
+            raise ValueError("Qdrant connection check failed. Existing settings unchanged.") from None
+
+    def install_transport(self, candidate, timeout, prefer_grpc):
+        with self._lock:
+            old, self._client = self._client, candidate
+            self.timeout, self.prefer_grpc = timeout, prefer_grpc
+            idle = old not in self._users
+        if idle and old is not candidate:
+            self.dispose(old)
 
     def is_healthy(self) -> bool:
         """检查 Qdrant 服务连通性与可用状态"""
@@ -128,7 +184,7 @@ class QdrantManager:
             if not hasattr(self, "_client") or self._client is None:
                 return False
             # 通过获取集合列表验证探针连通性
-            self._client.get_collections()
+            self.client.get_collections()
             return True
         except Exception as e:
             logger.warning("Qdrant health check failed: %s", e)
@@ -166,10 +222,10 @@ class QdrantManager:
         返回 True 表示新建，False 表示已存在。
         """
         try:
-            exists = self._client.collection_exists(collection_name=collection_name)
+            exists = self.client.collection_exists(collection_name=collection_name)
         except Exception as err:
             try:
-                collections = [c.name for c in self._client.get_collections().collections]
+                collections = [c.name for c in self.client.get_collections().collections]
                 exists = collection_name in collections
             except Exception as e:
                 logger.warning(f"Could not check collection {collection_name} on startup ({e}). Will check upon request.")
@@ -177,7 +233,7 @@ class QdrantManager:
 
         if not exists:
             logger.info(f"Creating collection '{collection_name}' (dim={vector_size}, distance={distance.name})...")
-            self._client.create_collection(
+            self.client.create_collection(
                 collection_name=collection_name,
                 vectors_config=models.VectorParams(
                     size=vector_size,
@@ -187,7 +243,7 @@ class QdrantManager:
             # 为常用 payload 字段建立索引以提升高并发检索性能
             for field_name in ["status", "memory_id", "project_id", "memory_type", "type", "scope", "parent_memory_id", "created_by_agent", "updated_by_agent"]:
                 try:
-                    self._client.create_payload_index(
+                    self.client.create_payload_index(
                         collection_name=collection_name,
                         field_name=field_name,
                         field_schema=models.PayloadSchemaType.KEYWORD,
@@ -208,7 +264,7 @@ class QdrantManager:
         """
         if not points:
             return None
-        return self._client.upsert(
+        return self.client.upsert(
             collection_name=collection_name,
             points=points,
             wait=wait,
@@ -265,7 +321,7 @@ class QdrantManager:
             should=should_conditions,
         )
 
-        query_res = self._client.query_points(
+        query_res = self.client.query_points(
             collection_name=collection_name,
             query=query_vector,
             query_filter=combined_filter,
@@ -286,7 +342,7 @@ class QdrantManager:
         """
         target_collections = collections or self.collections or STANDARD_COLLECTIONS
         for col in target_collections:
-            records, _ = self._client.scroll(
+            records, _ = self.client.scroll(
                 collection_name=col,
                 scroll_filter=models.Filter(
                     must=[
@@ -339,14 +395,14 @@ class QdrantManager:
         for col in target_collections:
             try:
                 # 检查是否存在匹配点
-                records, _ = self._client.scroll(
+                records, _ = self.client.scroll(
                     collection_name=col,
                     scroll_filter=filter_condition,
                     limit=1,
                     with_payload=False,
                 )
                 if records:
-                    self._client.set_payload(
+                    self.client.set_payload(
                         collection_name=col,
                         payload=payload_updates,
                         points=filter_condition,
@@ -369,7 +425,7 @@ class QdrantManager:
         按 Qdrant point_id 物理删除点位
         """
         try:
-            self._client.delete(
+            self.client.delete(
                 collection_name=collection_name,
                 points_selector=[point_id],
                 wait=wait,

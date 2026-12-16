@@ -367,3 +367,54 @@ def test_evaluate_dataset_gates_fail_triggers():
     assert overall["gates"]["passed"] is False
     assert overall["gates"]["G1_leakage"]["passed"] is False
     assert overall["g1_leakage_rate"] == 1.0
+
+
+def test_current_answer_and_prohibited_result_are_independent():
+    query = GoldenQuery("q", "export", "semantic", "app", ["current"], ["retired"])
+    backend = MockRetrievalBackend({"q": [SearchItem(memory_id=mid, project_id="app", status="ACTIVE")
+                                          for mid in ("current", "retired")]})
+    overall, rows, _ = evaluate_dataset([query], backend)
+    assert overall["hit_at_1"] == 1 and rows[0]["hard_negative_hit"]
+    assert overall["hard_negative_rate"] == 1
+    assert not overall["gates"]["passed"]
+
+
+def test_quality_does_not_pass_empty_or_unavailable():
+    from scripts.eval_retrieval import ServiceRetrievalBackend
+    assert not evaluate_dataset([], MockRetrievalBackend({}))[0]["gates"]["passed"]
+
+    class Partial:
+        async def memory_search(self, **kwargs):
+            return {"partial": True, "results": []}
+
+    with pytest.raises(RuntimeError):
+        ServiceRetrievalBackend(Partial()).search(GoldenQuery("none", "?", "no_result", None, []))
+
+
+def test_no_answer_noise_and_hit_have_separate_denominators():
+    queries = [GoldenQuery("a", "export", "semantic", "app", ["second"]),
+               GoldenQuery("b", "weather", "no_result", None, [])]
+    backend = MockRetrievalBackend({
+        "a": [SearchItem(memory_id=i, project_id="app", status="ACTIVE") for i in ("one", "second")],
+        "b": [SearchItem(memory_id="noise", project_id="app", status="ACTIVE", score=.12)]})
+    overall, _, _ = evaluate_dataset(queries, backend)
+    assert overall["hit_at_1"] == 0 and overall["recall_at_5"] == 1
+    assert overall["no_result_return_rate"] == 1 and overall["no_result_noise_rate"] == 0
+
+
+def test_threshold_tradeoff_excludes_exact_ids():
+    from scripts.eval_runtime import threshold_comparison
+    rows = [{"category": "semantic", "top_score": .4, "hit_at_1": True},
+            {"category": "semantic", "top_score": .8, "hit_at_1": True},
+            {"category": "exact_id", "top_score": 1., "hit_at_1": True},
+            {"category": "no_result", "top_score": .45, "hit_at_1": False}]
+    result = threshold_comparison(rows)
+    assert result["0.40"] == {"hit_at_1": 1., "noise": 1.}
+    assert result["0.60"] == {"hit_at_1": .5, "noise": 0.}
+
+
+def test_exact_match_must_also_respect_project_filter():
+    query = GoldenQuery("id", "mem_20261216_aaaaaa", "exact_id", "app", ["mem_20261216_aaaaaa"])
+    wrong = SearchItem(memory_id=query.query, project_id="other", matched_by="exact_id")
+    overall, _, _ = evaluate_dataset([query], MockRetrievalBackend({"id": [wrong]}))
+    assert not overall["gates"]["G1_leakage"]["passed"]

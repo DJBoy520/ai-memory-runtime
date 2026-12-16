@@ -1,0 +1,25 @@
+# Place beside the active docker-compose.yml. Only the backup worker reads /source.
+services:
+  amr-backup:
+    image: ckddkk/amr:${AMR_VERSION:-2.6.0}
+    user: "1000:1000"
+    restart: unless-stopped
+    read_only: true
+    depends_on:
+      amr-daemon:
+        condition: service_healthy
+    command: ["python", "-m", "src.backup", "schedule", "--keep", "${AMR_BACKUP_KEEP:-7}", "--interval", "${AMR_BACKUP_INTERVAL:-86400}"]
+    volumes:
+      - ./:/source:ro
+      - ./backups/automated:/backups
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; from src.backup import status; import sys; sys.exit(status(Path('/backups/status'))['state'] != 'ok')"]
+      interval: 60s
+      timeout: 10s
+      retries: 2
+      start_period: 10m
+  amr-admin:
+    environment:
+      AMR_BACKUP_STATUS_DIR: /run/amr-backup
+    volumes:
+      - ./backups/automated/status:/run/amr-backup:ro

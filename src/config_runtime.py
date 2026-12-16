@@ -11,6 +11,7 @@ import copy
 import fcntl
 from contextlib import contextmanager
 import json
+import math
 import os
 import tempfile
 import time
@@ -61,28 +62,28 @@ CONFIG_FIELDS: List[Dict[str, Any]] = [
     {"key": "model.idle_timeout_seconds", "section": "模型", "label": "空闲卸载（秒）", "type": "int",
      "min": 0, "max": 86400, "apply": "live", "help": "0 表示模型常驻。"},
     {"key": "model.max_batch", "section": "模型", "label": "最大 batch", "type": "int",
-     "min": 1, "max": 256, "apply": "restart"},
+     "min": 1, "max": 256, "apply": "live"},
     {"key": "model.max_queue_size", "section": "模型", "label": "最大队列", "type": "int",
-     "min": 1, "max": 4096, "apply": "restart"},
+     "min": 1, "max": 4096, "apply": "live"},
     {"key": "model.max_token_length", "section": "模型", "label": "最大 token 长度", "type": "int",
      "min": 128, "max": 8192, "apply": "restart"},
 
     # ---- server ----
     {"key": "server.max_request_bytes", "section": "服务", "label": "最大请求体（字节）", "type": "int",
-     "min": 65536, "max": 67108864, "apply": "restart"},
+     "min": 65536, "max": 67108864, "apply": "live"},
     {"key": "server.drain_timeout_seconds", "section": "服务", "label": "排空超时（秒）", "type": "float",
-     "min": 0, "max": 60, "apply": "restart"},
+     "min": 0, "max": 60, "apply": "live"},
 
     # ---- storage ----
     {"key": "storage.busy_timeout", "section": "存储", "label": "SQLite busy timeout（ms）", "type": "int",
-     "min": 100, "max": 60000, "apply": "restart"},
+     "min": 100, "max": 60000, "apply": "live"},
     {"key": "storage.idempotency_retention_days", "section": "存储", "label": "幂等键保留天数", "type": "int",
-     "min": 1, "max": 365, "apply": "restart"},
+     "min": 1, "max": 365, "apply": "live"},
 
     # ---- qdrant ----
     {"key": "qdrant.timeout", "section": "Qdrant", "label": "请求超时（秒）", "type": "float",
-     "min": 1, "max": 120, "apply": "restart"},
-    {"key": "qdrant.prefer_grpc", "section": "Qdrant", "label": "优先 gRPC", "type": "bool", "apply": "restart"},
+     "min": 1, "max": 120, "apply": "live"},
+    {"key": "qdrant.prefer_grpc", "section": "Qdrant", "label": "优先 gRPC", "type": "bool", "apply": "live"},
     {"key": "qdrant.api_key", "section": "Qdrant", "label": "API Key", "type": "secret", "apply": "restart",
      "help": "留空表示不修改；输入新值后保存，重启 daemon 生效。"},
 
@@ -233,6 +234,8 @@ def _coerce(field: Mapping[str, Any], raw: Any) -> Any:
         if isinstance(raw, bool) or not isinstance(raw, (int, float)):
             raise ValueError("must be a number")
         value = float(raw)
+        if not math.isfinite(value):
+            raise ValueError("must be finite")
         if "min" in field and value < field["min"]:
             raise ValueError(f"must be >= {field['min']}")
         if "max" in field and value > field["max"]:
@@ -331,8 +334,26 @@ def update_runtime_config(app, updates, expected_version=None):
             raise ValueError("Configuration version changed. Refresh before saving.")
         saved = AppConfig.model_validate(_deep_merge(app.config.model_dump(), current))
         normalized, _ = validate_updates(updates, saved)
-        _commit(target, current, normalized)
-        apply_runtime_updates(app, normalized)
+        candidate = None
+        if normalized.keys() & {"qdrant.timeout", "qdrant.prefer_grpc"}:
+            timeout = normalized.get("qdrant.timeout", app.config.qdrant.timeout)
+            grpc = normalized.get("qdrant.prefer_grpc", app.config.qdrant.prefer_grpc)
+            candidate = app.qdrant_manager.prepare_transport(timeout, grpc)
+        try:
+            previous = {k: _get(app.config, k) for k in normalized if k in LIVE_KEYS}
+            _commit(target, current, normalized)
+            try:
+                apply_runtime_updates(app, normalized)
+            except Exception:
+                _atomic_write_json(target, current)
+                apply_runtime_updates(app, previous)
+                raise
+            if candidate is not None:
+                app.qdrant_manager.install_transport(candidate, timeout, grpc)
+                candidate = None
+        finally:
+            if candidate is not None:
+                app.qdrant_manager.dispose(candidate)
         view = config_view(app.config, target)
         return {"updated": sorted(normalized), "restart_required": view["restart_required"], "config": view}
 
@@ -347,18 +368,22 @@ def apply_runtime_updates(app: Any, updates: Mapping[str, Any]) -> List[str]:
         if field.get("apply") == "restart":
             restart.append(key)
             continue
-        if key.startswith("search."):
-            _set(app.config.search, key[len("search."):], value)
-            memory_service = getattr(app, "memory_service", None)
-            if memory_service is not None and getattr(memory_service, "config", None) is not None:
-                _set(memory_service.config.search, key[len("search."):], value)
+        if key == "storage.busy_timeout":
+            app.session_store.set_busy_timeout(value)
+        elif key.startswith("server."):
+            attr = "max_request_bytes" if key == "server.max_request_bytes" else "drain_timeout"
+            for server in (app.server.business_server, app.server.admin_server):
+                setattr(server, attr, value)
         elif key == "model.idle_timeout_seconds":
-            app.config.model.idle_timeout_seconds = value
-            engine = getattr(app, "engine", None)
-            if engine is not None:
-                engine.set_idle_timeout(value)
-        else:
-            restart.append(key)
+            app.engine.set_idle_timeout(value)
+        elif key in ("model.max_queue_size", "model.max_batch"):
+            setattr(app.engine, key.split(".")[1], value)
+        # Service and worker normally share app.config. Injected instances may own copies.
+        _set(app.config, key, value)
+        for owner in ("memory_service", "outbox_worker"):
+            cfg = getattr(getattr(app, owner, None), "config", None)
+            if cfg is not None and cfg is not app.config:
+                _set(cfg, key, value)
     return restart
 
 

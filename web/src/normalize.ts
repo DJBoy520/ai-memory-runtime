@@ -129,6 +129,7 @@ export function normalizeOutboxSummary(value: unknown): OutboxSummary {
 
 export function normalizeOverview(raw: unknown): Overview {
   const root = recordOf(raw);
+  const backup = recordOf(root.backup);
   const memoryCounts = recordOf(root.memory_counts);
   const candidateCounts = recordOf(root.candidate_counts);
   const outboxCounts = firstDefined(root.outbox_counts, root.outbox);
@@ -137,6 +138,12 @@ export function normalizeOverview(raw: unknown): Overview {
   const totalFromStatuses = Object.values(memoryByStatus).reduce((sum, value) => sum + value, 0);
   return {
     version: pickString(root, 'version'),
+    backup: isRecord(root.backup) ? {
+      state: pickString(backup, 'state') ?? 'invalid',
+      lastSuccess: asNumber(backup.last_success),
+      memories: asNumber(backup.memories),
+      collections: asNumber(backup.collections),
+    } : undefined,
     generatedAt: asNumber(root.generated_at),
     uptimeSeconds: firstDefined(
       asNumber(root.uptime_seconds),

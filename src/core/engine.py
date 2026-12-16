@@ -737,9 +737,10 @@ class BGEM3Engine:
                 raise EngineError(f"Engine is not in READY state (current: {self.state})")
 
             all_embeddings: List[List[float]] = []
+            batch_size = self.max_batch
             batches = [
-                texts[i : i + self.max_batch]
-                for i in range(0, len(texts), self.max_batch)
+                texts[i : i + batch_size]
+                for i in range(0, len(texts), batch_size)
             ]
 
             loop = asyncio.get_running_loop()

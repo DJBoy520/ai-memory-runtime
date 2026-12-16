@@ -3,6 +3,8 @@
 状态：2.4.0 起包含管理控制台；2.1.0 起容器化发布。上游架构见 DOC-AMR-09（客户端接入矩阵）、docs/AGENT-ACCESS-OPERATIONS.md（身份/激活）。
 本文档为公开仓库文件，统一使用占位符：Qdrant/宿主 = `192.0.2.50`、Unraid 网关域名 = `amr-unraid.example.net`；部署时以本地配置/环境变量注入真值。
 
+已有实例请先阅读 [2.6 升级、自动备份和隔离恢复](RELEASE-2.6.md)。
+
 ## 1. 镜像设计约束
 
 - **不内置 Qdrant**：daemon 通过 `config.yaml` 的 `qdrant.url` 指向外部 Qdrant 服务器。
@@ -17,7 +19,7 @@
 ```bash
 docker build -f deploy/docker/Dockerfile \
   --build-arg AMR_REVISION=$(git rev-parse --short HEAD) \
-  -t ckddkk/amr:2.4.0 -t ckddkk/amr:2.4 -t ckddkk/amr:latest .
+  -t ckddkk/amr:2.6.0 -t ckddkk/amr:2.6 -t ckddkk/amr:latest .
 ```
 
 ## 1.5 一键部署（推荐路径）
@@ -45,7 +47,7 @@ sudo update-ca-certificates
 # Windows (管理员 PowerShell)：certutil -addstore -f Root secrets\tls\root.crt
 ```
 
-配置后该机所有工具（curl、Claude Code、Codex、Python httpx…）自动信任，无需再逐个配置。验证：不带 `--cacert` 直接 `curl https://127.0.0.1:8443/readyz` 应返回 200。
+配置后该机所有工具（curl、Claude Code、Codex、Python httpx…）自动信任，无需再逐个配置。验证：不带 `--cacert` 直接 `curl https://127.0.0.1:8443/healthz` 应返回 200。
 
 **B. 环境变量（无 sudo / 只影响特定客户端进程）**
 
@@ -89,7 +91,7 @@ mkdir -p admin && chmod 700 admin && chown 1000:1000 admin
 在部署目录 `.env` 中设置：
 
 ```bash
-AMR_VERSION=2.4.0
+AMR_VERSION=2.6.0
 AMR_ADMIN_HOST_IP=192.0.2.10
 AMR_ADMIN_PORT=8444
 AMR_ADMIN_TLS_ENABLED=1
@@ -191,6 +193,6 @@ SQLite 是 SSOT 账本：若第一批就直连生产数据，两台 daemon 各�
 ## 6. push 前复核清单
 - [ ] `git grep -nE '192\.168\.|djper|/home/dj' -- deploy docs scripts` 零命中
 - [ ] 镜像内 `find /app` 无 token/key/credentials 文件；`docker history` 无敏感 build-arg
-- [ ] `docker run --rm ckddkk/amr:2.4.0 python -c "import src.main"` 可导入
+- [ ] `docker run --rm ckddkk/amr:2.6.0 python -c "import src.main"` 可导入
 - [ ] compose 起停冒烟通过（写+搜同 memory_id）
 - [ ] 全量 pytest 绿

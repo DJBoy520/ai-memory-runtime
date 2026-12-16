@@ -62,3 +62,8 @@ web/.vite/
 # Agent registry and runtime config overrides (may contain token hashes / secrets)
 /agents/
 /config/runtime/
+
+# AMR native recovery bundles include private configuration and snapshots
+/backups/
+/tokens/
+*.snapshot

@@ -74,8 +74,10 @@ class UDSServer:
         self._active_connections[writer] = curr_task
         try:
             while self._running:
+                # Finish the response under the same limit as its request.
+                frame_limit = self.max_request_bytes
                 try:
-                    req = await read_frame(reader, max_bytes=self.max_request_bytes)
+                    req = await read_frame(reader, max_bytes=frame_limit)
                 except ConnectionClosedError:
                     break
                 except FrameTooLargeError as e:
@@ -83,7 +85,7 @@ class UDSServer:
                     # 发送错误响应后断开
                     err_resp = make_jsonrpc_error(-32600, f"Frame too large: {e}", req_id=None)
                     try:
-                        await write_frame(writer, err_resp, max_bytes=self.max_request_bytes)
+                        await write_frame(writer, err_resp, max_bytes=frame_limit)
                     except Exception:
                         pass
                     break
@@ -91,7 +93,7 @@ class UDSServer:
                     logger.warning("[%s] Decode error: %s", self.name, e)
                     err_resp = make_jsonrpc_error(-32700, f"Parse error: {e}", req_id=None)
                     try:
-                        await write_frame(writer, err_resp, max_bytes=self.max_request_bytes)
+                        await write_frame(writer, err_resp, max_bytes=frame_limit)
                     except Exception:
                         pass
                     continue
@@ -103,7 +105,7 @@ class UDSServer:
                     logger.warning("[%s] Invalid Request: root payload must be an object (got %s)", self.name, type(req).__name__)
                     err_resp = make_jsonrpc_error(-32600, "Invalid Request: root payload must be an object", req_id=None)
                     try:
-                        await write_frame(writer, err_resp, max_bytes=self.max_request_bytes)
+                        await write_frame(writer, err_resp, max_bytes=frame_limit)
                     except (ConnectionResetError, BrokenPipeError):
                         break
                     continue
@@ -121,7 +123,7 @@ class UDSServer:
                         candidate = b''
                     if not hmac.compare_digest(candidate, self._token_hash):
                         if not is_notification:
-                            await write_frame(writer, make_jsonrpc_error(-32012, 'AUTH_FAILED', req_id=req_id), max_bytes=self.max_request_bytes)
+                            await write_frame(writer, make_jsonrpc_error(-32012, 'AUTH_FAILED', req_id=req_id), max_bytes=frame_limit)
                         continue
 
                 if not method or not isinstance(method, str):
@@ -129,7 +131,7 @@ class UDSServer:
                     if not is_notification:
                         err_resp = make_jsonrpc_error(-32600, "Invalid Request: missing method", req_id=req_id)
                         try:
-                            await write_frame(writer, err_resp, max_bytes=self.max_request_bytes)
+                            await write_frame(writer, err_resp, max_bytes=frame_limit)
                         except (ConnectionResetError, BrokenPipeError):
                             break
                     continue
@@ -143,7 +145,7 @@ class UDSServer:
                             req_id=req_id,
                         )
                         try:
-                            await write_frame(writer, err_resp, max_bytes=self.max_request_bytes)
+                            await write_frame(writer, err_resp, max_bytes=frame_limit)
                         except (ConnectionResetError, BrokenPipeError):
                             break
                     continue
@@ -165,7 +167,7 @@ class UDSServer:
                     resp = self._map_exception_to_error_response(ex, method, req_id)
 
                 try:
-                    await write_frame(writer, resp, max_bytes=self.max_request_bytes)
+                    await write_frame(writer, resp, max_bytes=frame_limit)
                 except (ConnectionResetError, BrokenPipeError):
                     logger.info("[%s] Client disconnected before response could be sent", self.name)
                     break

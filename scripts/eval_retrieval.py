@@ -198,7 +198,9 @@ class ServiceRetrievalBackend(RetrievalBackend):
         resp = asyncio.run(_run())
         latency_ms = (time.perf_counter() - start_time) * 1000.0
 
-        raw_items = resp.get("results", []) if isinstance(resp, dict) else []
+        if not isinstance(resp, dict) or resp.get("partial") or not isinstance(resp.get("results"), list):
+            raise RuntimeError(f"Incomplete search result for {query.query_id}")
+        raw_items = resp["results"]
         search_items: List[SearchItem] = []
         for item in raw_items:
             search_items.append(
@@ -278,13 +280,12 @@ def calculate_query_metrics(
 
     # 2. G1 Project Leakage:
     # project_id 非空的 query 中，top-10 出现 project_id 不属于 {query.project_id, "global", "general"}
-    # 口径修正（2026-10-07 AI 仲裁，见 DOC-AMR-04 契约补遗）：G1 冻结意图是防"语义召回跨项目噪声"，
-    # matched_by=exact_id 的确定性直取（含版本链重定向）等同 memory_get 语义，不计入泄漏
+    # The project filter now applies to exact matches and redirects as well.
     is_leaked: Optional[bool] = None
     if query.project_id is not None and str(query.project_id).strip() != "":
         allowed_projects = {str(query.project_id).strip(), "global", "general"}
         is_leaked = any(
-            item.project_id not in allowed_projects and getattr(item, "matched_by", None) != "exact_id"
+            item.project_id not in allowed_projects
             for item in top_10
         )
 
@@ -340,8 +341,13 @@ def calculate_query_metrics(
 
     return {
         "query_id": query.query_id,
+        "top_score": top_10[0].score if top_10 else None,
         "category": query.category,
         "project_id": query.project_id,
+        "hit_at_1": bool(top_10_norm_ids and top_10_norm_ids[0] in norm_relevant_ids) if num_relevant else None,
+        "hard_negative_hit": bool(set(top_10_norm_ids).intersection(
+            normalize_memory_id(mid) for mid in query.hard_negative_ids)) if query.hard_negative_ids else None,
+        "no_result_returned": bool(top_10) if query.category == "no_result" else None,
         "recall_at_5": recall_at_5,
         "recall_at_10": recall_at_10,
         "precision_at_5": precision_at_5,
@@ -377,6 +383,9 @@ def aggregate_metrics(query_metrics_list: List[Dict[str, Any]]) -> Dict[str, Any
     if total_queries == 0:
         return {
             "total_queries": 0,
+            "hit_at_1": 0.0,
+            "hard_negative_rate": 0.0,
+            "no_result_return_rate": 0.0,
             "recall_at_5": 0.0,
             "recall_at_10": 0.0,
             "precision_at_5": 0.0,
@@ -426,7 +435,14 @@ def aggregate_metrics(query_metrics_list: List[Dict[str, Any]]) -> Dict[str, Any
     content_lens = [m["total_content_len"] for m in query_metrics_list]
     avg_content_len = (sum(content_lens) / len(content_lens)) if content_lens else 0.0
 
+    def rate(key):
+        values = [item[key] for item in query_metrics_list if item.get(key) is not None]
+        return round(sum(values) / len(values), 4) if values else 0.0
+
     return {
+        "hit_at_1": rate("hit_at_1"),
+        "hard_negative_rate": rate("hard_negative_hit"),
+        "no_result_return_rate": rate("no_result_returned"),
         "total_queries": total_queries,
         "evaluated_relevant_queries": len(recalls_5),
         "recall_at_5": round(sum(recalls_5) / len(recalls_5), 4) if recalls_5 else 0.0,
@@ -475,10 +491,12 @@ def evaluate_dataset(
     passed_g1 = (overall_metrics["g1_leakage_rate"] == 0.0)
     passed_g2 = (overall_metrics["g2_exact_id_accuracy"] == 1.0)
     passed_g3 = (overall_metrics["g3_contract_violations"] == 0)
-    gates_passed = passed_g1 and passed_g2 and passed_g3
+    no_forbidden = not any(row["hard_negative_hit"] for row in per_query_results)
+    gates_passed = bool(per_query_results) and passed_g1 and passed_g2 and passed_g3 and no_forbidden
 
     overall_metrics["gates"] = {
         "passed": gates_passed,
+        "G4_hard_negative": {"passed": no_forbidden, "rate": overall_metrics["hard_negative_rate"]},
         "G1_leakage": {"passed": passed_g1, "rate": overall_metrics["g1_leakage_rate"]},
         "G2_exact_id": {"passed": passed_g2, "accuracy": overall_metrics["g2_exact_id_accuracy"]},
         "G3_contract": {"passed": passed_g3, "violations": overall_metrics["g3_contract_violations"]},
@@ -527,6 +545,9 @@ def print_human_report(overall: Dict[str, Any], breakdowns: Dict[str, Any]) -> N
     print(f"  G1 Project Leakage:    [{'PASS' if g1.get('passed') else 'FAIL'}] rate = {g1.get('rate', 0.0):.4f} (泄露: {overall.get('g1_leakage_count', 0)}/{overall.get('g1_scoped_queries', 0)})")
     print(f"  G2 Exact-ID Accuracy:  [{'PASS' if g2.get('passed') else 'FAIL'}] acc  = {g2.get('accuracy', 0.0) * 100:.2f}% (样本数: {overall.get('g2_exact_id_total', 0)})")
     print(f"  G3 Contract Violation: [{'PASS' if g3.get('passed') else 'FAIL'}] violations = {g3.get('violations', 0)}")
+    print(f"  G4 Hard negatives    {overall.get('hard_negative_rate', 0):.2%}")
+    print(f"  Hit@1                {overall.get('hit_at_1', 0):.2%}")
+    print(f"  No-answer candidates {overall.get('no_result_return_rate', 0):.2%}")
     print(f"  => 门禁总评: {gate_status}")
     print("-" * 80)
     print("【质量指标族】")
@@ -686,10 +707,9 @@ def main() -> int:
         print(f"基线快照已保存: {args.baseline}")
 
     # 6. 门禁退出码判定
-    # 门禁判定：G1!=0 或 G2!=1.0 或 G3!=0 时进程退出码 2，否则 0
     passed = overall_metrics.get("gates", {}).get("passed", False)
     if not passed:
-        print("【门禁失败】P0 门禁未全部满足 (G1!=0 或 G2!=1.0 或 G3!=0)，进程退出码 2。", file=sys.stderr)
+        print("【门禁失败】检查样本数量与 G1 至 G4 指标，进程退出码 2。", file=sys.stderr)
         return 2
 
     return 0

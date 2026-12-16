@@ -449,7 +449,12 @@ def create_app(
     async def overview(
         request: Request, _: Session = Depends(require_session)
     ) -> Any:
-        return await _rpc(request, "overview")
+        result = await _rpc(request, "overview")
+        folder = os.environ.get("AMR_BACKUP_STATUS_DIR")
+        if folder:
+            from src.backup import status
+            return {**result, "backup": await asyncio.to_thread(status, Path(folder))}
+        return result
 
     @app.get("/api/projects")
     async def projects(

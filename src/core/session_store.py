@@ -470,6 +470,11 @@ class SessionStore:
         """获取或创建当前连接（支持上下文管理器与直接调用）"""
         return self._get_connection()
 
+    def set_busy_timeout(self, milliseconds: int) -> None:
+        with self._lock:
+            self._get_connection().execute(f"PRAGMA busy_timeout = {int(milliseconds)}")
+            self.busy_timeout = milliseconds
+
     def _get_connection(self) -> sqlite3.Connection:
         """获取或创建当前长连接"""
         if self._conn is None:
