@@ -57,5 +57,5 @@ web/.vite/
 admin/
 
 # Agent registry and runtime config overrides (may contain token hashes / secrets)
-agents/
-config/runtime/
+/agents/
+/config/runtime/

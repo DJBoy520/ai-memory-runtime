@@ -477,7 +477,11 @@ def _add_password(parser: argparse.ArgumentParser, *, new: bool = True) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="amr-admin", description="AI Memory Runtime admin CLI")
-    parser.add_argument("--socket", "-s", default=DEFAULT_ADMIN_SOCKET, help="Admin UDS path")
+    parser.add_argument(
+        "--socket", "-s",
+        default=os.environ.get("AMR_ADMIN_SOCKET") or DEFAULT_ADMIN_SOCKET,
+        help="Admin UDS path",
+    )
     parser.add_argument("--token-file", default=os.environ.get("AMR_ADMIN_TOKEN_FILE"), help="Admin token file")
     sub = parser.add_subparsers(dest="command", required=True)
 

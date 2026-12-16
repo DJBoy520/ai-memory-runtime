@@ -57,8 +57,8 @@ web/dist/
 web/.vite/
 
 # Admin console state (password hash, TLS keys, access lists)
-admin/
+/admin/
 
 # Agent registry and runtime config overrides (may contain token hashes / secrets)
-agents/
-config/runtime/
+/agents/
+/config/runtime/
