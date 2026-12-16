@@ -401,6 +401,7 @@ function CreateAgentDrawer({
     setSubmitting(true);
     try {
       const result = await api.createAgent(payload);
+      if (!result.auditRecorded) void message.warning('Agent 变更已保存，但未确认审计记录。请检查审计日志，无需重复操作。', 12);
       void message.success('Agent 已创建');
       onCreated(result);
     } catch (err) {
@@ -593,6 +594,7 @@ function EditAgentDrawer({
     setSubmitting(true);
     try {
       const result = await api.updateAgent(agent.agent_id, payload);
+      if (!result.auditRecorded) void message.warning('Agent 变更已保存，但未确认审计记录。请检查审计日志，无需重复操作。', 12);
       void message.success('Agent 配置已更新');
       onSaved(result.agent);
     } catch (err) {
@@ -742,6 +744,7 @@ function DeleteAgentModal({ agent, onClose, onDeleted }: DeleteModalProps) {
     setSubmitting(true);
     try {
       const result = await api.deleteAgent(agent.agent_id, reason.trim() || undefined);
+      if (!result.auditRecorded) void message.warning('Agent 变更已保存，但未确认审计记录。请检查审计日志，无需重复操作。', 12);
       void message.success(`Agent ${agent.agent_id} 已删除`);
       onDeleted(result.agent);
     } catch (err) {
@@ -956,6 +959,7 @@ export default function Agents() {
     setImporting(true);
     try {
       const result = await api.importAgents(importPreview.payload);
+      if (!result.auditRecorded) void message.warning('Agent 变更已保存，但未确认审计记录。请检查审计日志，无需重复操作。', 12);
       void message.success(
         `导入完成：新建 ${result.created ?? '—'} 个，当前共 ${result.total ?? '—'} 个 Agent`,
       );
@@ -1313,6 +1317,7 @@ export default function Agents() {
         onConfirm={async () => {
           if (!rotateTarget) return;
           const result = await api.rotateAgentToken(rotateTarget.agent_id);
+          if (!result.auditRecorded) void message.warning('Agent 变更已保存，但未确认审计记录。请检查审计日志，无需重复操作。', 12);
           showToken(result, 'Token 已轮换');
           await load();
         }}

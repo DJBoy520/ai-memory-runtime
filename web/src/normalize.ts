@@ -671,7 +671,7 @@ export function normalizeAgentMutationResult(raw: unknown): AgentMutationResult 
   if (!isRecord(root.agent)) throw new Error('Agent 接口响应缺少 agent 字段');
   const agent = normalizeAgent(root.agent);
   if (!agent.agent_id) throw new Error('Agent 接口响应缺少 agent_id');
-  return { agent, token: pickString(root, 'token') };
+  return { agent, token: pickString(root, 'token'), auditRecorded: root.audit_recorded === true };
 }
 
 // ---------------------------------------------------------------------------
@@ -719,6 +719,8 @@ export function normalizeConfigField(raw: unknown): ConfigField {
     help: pickString(root, 'help'),
     value: root.value,
     configured: pickBoolean(root, 'configured'),
+    effective: root.effective,
+    pending: pickBoolean(root, 'pending') ?? false,
     source: pickString(root, 'source') === 'override' ? 'override' : 'config',
     editable: pickBoolean(root, 'editable') ?? type !== 'readonly',
     raw: root,
@@ -763,6 +765,7 @@ export function normalizeConfigUpdateResult(raw: unknown): ConfigUpdateResult {
     }
   }
   return {
+    auditRecorded: root.audit_recorded === true,
     updated: toStringList(root.updated),
     restartRequired: toStringList(root.restart_required),
     config,
@@ -771,11 +774,13 @@ export function normalizeConfigUpdateResult(raw: unknown): ConfigUpdateResult {
 }
 
 export function normalizeAgentImportResult(raw: unknown): {
+  auditRecorded: boolean;
   created?: number;
   total?: number;
 } {
   const root = recordOf(raw);
   return {
+    auditRecorded: root.audit_recorded === true,
     created: asNumber(root.created),
     total: asNumber(root.total),
   };

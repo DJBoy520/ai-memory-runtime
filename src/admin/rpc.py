@@ -152,8 +152,12 @@ class AdminClient:
     async def get_config(self) -> Dict[str, Any]:
         return await self.call("admin.config.get")
 
-    async def update_config(self, updates: Dict[str, Any], *, actor: str = "admin") -> Dict[str, Any]:
-        return await self.call("admin.config.update", {"updates": updates, "actor": actor})
+    async def update_config(self, updates: Dict[str, Any], *, actor: str = "admin",
+                            expected_version: Optional[int] = None) -> Dict[str, Any]:
+        params = {"updates": updates, "actor": actor}
+        if expected_version is not None:
+            params["expected_version"] = expected_version
+        return await self.call("admin.config.update", params)
 
     async def record_audit(self, action: str, target: str, detail: Dict[str, Any], *, actor: str = "admin") -> Dict[str, Any]:
         return await self.call(

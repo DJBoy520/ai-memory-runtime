@@ -239,6 +239,7 @@ function FieldControl({ field, value, onChange, disabled }: FieldControlProps) {
           checked={value === true}
           checkedChildren="启用"
           unCheckedChildren="禁用"
+          aria-label={field.label}
           disabled={disabled}
           onChange={(checked) => onChange(checked)}
         />
@@ -249,6 +250,7 @@ function FieldControl({ field, value, onChange, disabled }: FieldControlProps) {
           value={asString(value)}
           options={field.options.map((option) => ({ value: option, label: option }))}
           placeholder="请选择"
+          aria-label={field.label}
           disabled={disabled}
           showSearch
           optionFilterProp="label"
@@ -265,6 +267,7 @@ function FieldControl({ field, value, onChange, disabled }: FieldControlProps) {
           step={field.type === 'int' ? 1 : 0.1}
           precision={field.type === 'int' ? 0 : undefined}
           placeholder={field.nullable ? '留空表示不设置' : '请输入数值'}
+          aria-label={field.label}
           disabled={disabled}
           onChange={(next) => onChange(next ?? null)}
         />
@@ -276,6 +279,7 @@ function FieldControl({ field, value, onChange, disabled }: FieldControlProps) {
           value={asString(value) ?? ''}
           autoSize={{ minRows: 3, maxRows: 8 }}
           placeholder="每行一个值"
+          aria-label={field.label}
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -286,6 +290,7 @@ function FieldControl({ field, value, onChange, disabled }: FieldControlProps) {
           value={asString(value) ?? ''}
           placeholder="留空表示不修改"
           autoComplete="new-password"
+          aria-label={field.label}
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -297,6 +302,7 @@ function FieldControl({ field, value, onChange, disabled }: FieldControlProps) {
         <Input
           value={asString(value) ?? ''}
           placeholder={field.editable ? '请输入值' : '只读'}
+          aria-label={field.label}
           disabled={disabled || !field.editable}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -349,6 +355,12 @@ function ConfigFieldRow({ field, value, error, disabled, onChange }: FieldRowPro
         ) : (
           <FieldControl field={field} value={value} onChange={onChange} disabled={disabled} />
         )}
+        {field.pending ? (
+          <div className="config-field-help">
+            <Tag color="orange">待重启</Tag>
+            {field.type === 'secret' ? '新密钥尚未生效' : <>当前运行值 {displayValue({ ...field, value: field.effective })}</>}
+          </div>
+        ) : null}
         {error ? <div className="config-field-error">{error}</div> : null}
       </div>
     </div>
@@ -471,9 +483,10 @@ export default function ConfigPanel() {
     setSaveError(null);
     setLastSave(null);
     try {
-      const result = await api.updateConfig(updates);
+      const result = await api.updateConfig(updates, config?.version);
       setSaveError(null);
       setLastSave(result);
+      if (!result.auditRecorded) void message.warning('配置已保存，但未确认审计记录。请检查审计日志。', 12);
       void message.success(
         result.restartRequired.length
           ? '配置已保存，部分字段需要重启后生效'
@@ -566,6 +579,16 @@ export default function ConfigPanel() {
         />
       ) : null}
 
+      {config.fields.some((field) => field.pending) ? (
+        <Alert
+          type="warning"
+          showIcon
+          className="settings-alert"
+          message="已保存的配置与当前运行值不同"
+          description={<>待重启生效的字段为 {config.fields.filter((field) => field.pending).map((field) => field.label).join('、')}。输入框显示已保存值，重启后请刷新核对。</>}
+        />
+      ) : null}
+
       {lastSave ? (
         <Alert
           type={lastSave.restartRequired.length ? 'warning' : 'success'}
@@ -587,8 +610,7 @@ export default function ConfigPanel() {
               {lastSave.restartRequired.length ? (
                 <>
                   <div>重启后生效：{lastSave.restartRequired.map(labelFor).join('、')}</div>
-                  <div className="config-command-label">在部署主机执行：</div>
-                  <pre className="config-command">docker compose restart amr-daemon</pre>
+                  <div>请按部署方式重启守护进程。</div>
                 </>
               ) : (
                 <div>所有更改均已应用到当前进程。</div>
@@ -613,6 +635,9 @@ export default function ConfigPanel() {
               </span>
             }
           >
+            {section === '外部提炼' && (
+              <Alert type="info" showIcon message="当前控制台未接入独立提炼执行器。此处仅展示 daemon 配置，执行器使用自己的配置文件。" />
+            )}
             <div className="config-field-list">
               {fields.map((field) => (
                 <ConfigFieldRow
@@ -620,7 +645,7 @@ export default function ConfigPanel() {
                   field={field}
                   value={draft[field.key]}
                   error={fieldErrors[field.key]}
-                  disabled={saving}
+                  disabled={saving || section === '外部提炼'}
                   onChange={(value) => setDraftValue(field.key, value)}
                 />
               ))}

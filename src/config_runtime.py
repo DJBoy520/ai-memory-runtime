@@ -8,6 +8,8 @@ merged at startup.  Live fields are also applied to the running process.
 from __future__ import annotations
 
 import copy
+import fcntl
+from contextlib import contextmanager
 import json
 import os
 import tempfile
@@ -27,6 +29,7 @@ __all__ = [
     "read_overrides",
     "save_overrides",
     "set_config_value",
+    "update_runtime_config",
     "validate_updates",
 ]
 
@@ -159,12 +162,25 @@ def _path(path: Optional[str | os.PathLike] = None) -> Path:
 def read_overrides(path: Optional[str | os.PathLike] = None) -> Dict[str, Any]:
     target = _path(path)
     try:
-        if not target.exists():
-            return {}
         data = json.loads(target.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError, TypeError):
+    except FileNotFoundError:
         return {}
+    except (ValueError, OSError):
+        raise ValueError("Cannot read runtime overrides. Repair the file before saving.") from None
+    if not isinstance(data, dict) or type(data.get("_version", 1)) is not int:
+        raise ValueError("Invalid runtime overrides")
+    for key, value in data.items():
+        if key != "_version" and not isinstance(value, dict):
+            raise ValueError("Invalid runtime overrides section")
+    return data
+
+
+@contextmanager
+def _writer(target):
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with target.with_suffix(target.suffix + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _atomic_write_json(path: Path, data: Mapping[str, Any]) -> None:
@@ -291,16 +307,34 @@ def save_overrides(
     path: Optional[str | os.PathLike] = None,
 ) -> Dict[str, Any]:
     target = _path(path)
-    current = read_overrides(target)
+    with _writer(target):
+        return _commit(target, read_overrides(target), updates)
+
+
+def _commit(target, current, updates):
     merged = copy.deepcopy(current)
     for key, value in updates.items():
-        parts = key.split(".")
-        node = merged
-        for part in parts[:-1]:
-            node = node.setdefault(part, {})
-        node[parts[-1]] = value
+        _set(merged, key, value)
+    merged["_version"] = current.get("_version", 1) + 1
     _atomic_write_json(target, merged)
     return merged
+
+
+def update_runtime_config(app, updates, expected_version=None):
+    """Serialize the complete read/validate/save/apply operation for Web and CLI."""
+    target = _path(app.config_overrides_path)
+    with _writer(target):
+        current = read_overrides(target)
+        if expected_version is not None and (
+            type(expected_version) is not int or expected_version != current.get("_version", 1)
+        ):
+            raise ValueError("Configuration version changed. Refresh before saving.")
+        saved = AppConfig.model_validate(_deep_merge(app.config.model_dump(), current))
+        normalized, _ = validate_updates(updates, saved)
+        _commit(target, current, normalized)
+        apply_runtime_updates(app, normalized)
+        view = config_view(app.config, target)
+        return {"updated": sorted(normalized), "restart_required": view["restart_required"], "config": view}
 
 
 def apply_runtime_updates(app: Any, updates: Mapping[str, Any]) -> List[str]:
@@ -322,7 +356,7 @@ def apply_runtime_updates(app: Any, updates: Mapping[str, Any]) -> List[str]:
             app.config.model.idle_timeout_seconds = value
             engine = getattr(app, "engine", None)
             if engine is not None:
-                engine.idle_timeout_seconds = value
+                engine.set_idle_timeout(value)
         else:
             restart.append(key)
     return restart
@@ -342,11 +376,17 @@ def config_view(
     overrides_path: Optional[str | os.PathLike] = None,
 ) -> Dict[str, Any]:
     overrides = read_overrides(overrides_path)
+    saved = AppConfig.model_validate(_deep_merge(config.model_dump(), overrides))
+    pending = []
     fields: List[Dict[str, Any]] = []
     for field in CONFIG_FIELDS:
         item = dict(field)
-        item["value"] = _display_value(field, config)
-        item["configured"] = bool(_get(config, field["key"])) if field["type"] == "secret" else None
+        item["value"] = _display_value(field, saved)
+        item["effective"] = _display_value(field, config)
+        item["pending"] = _get(saved, field["key"]) != _get(config, field["key"])
+        if item["pending"] and field.get("apply") == "restart":
+            pending.append(field["key"])
+        item["configured"] = bool(_get(saved, field["key"])) if field["type"] == "secret" else None
         parts = field["key"].split(".")
         node: Any = overrides
         source = "config"
@@ -362,7 +402,8 @@ def config_view(
         item["editable"] = field["type"] != "readonly"
         fields.append(item)
     return {
-        "version": 1,
+        "version": overrides.get("_version", 1),
+        "restart_required": sorted(pending),
         "overrides_path": str(_path(overrides_path)),
         "fields": fields,
         "sections": list(dict.fromkeys(field["section"] for field in CONFIG_FIELDS)),

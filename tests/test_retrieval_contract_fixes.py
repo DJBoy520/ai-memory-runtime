@@ -190,6 +190,9 @@ async def test_exact_id_matches_candidate_uuid_without_partial_id_matches(memory
     memory_service.qdrant._client.set_payload(
         collection_name='ai_memory', payload={'memory_id': mid}, points=[point['point_id']], wait=True,
     )
+    # A forged index identity alone is never an exact match.
+    assert (await memory_service.memory_search(query=mid))["total"] == 0
+    memory_service.session_store.create_memory_v3(memory_id=mid, project_id="project-a", content="Candidate UUID")
     result = await memory_service.memory_search(query=f'Find {mid}', score_threshold=1.1)
     assert result['results'][0]['memory_id'] == mid
     assert result['results'][0]['matched_by'] == 'exact_id'

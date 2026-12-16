@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import inspect
+import logging
 import os
 import threading
 from pathlib import Path
@@ -180,6 +181,7 @@ class AgentUpdateRequest(BaseModel):
 
 
 class ConfigUpdateRequest(BaseModel):
+    expected_version: Optional[int] = None
     updates: dict[str, Any]
 
 
@@ -679,18 +681,18 @@ def create_app(
     def _registry_path() -> str:
         return os.environ.get("AMR_AGENT_REGISTRY_FILE", "data/agents/registry.json")
 
-    async def _agent_audit(request: Request, action: str, target: str, detail: dict[str, Any]) -> None:
+    async def _agent_audit(request: Request, action: str, target: str, detail: dict[str, Any]) -> bool:
         try:
-            await _rpc(
+            result = await _rpc(
                 request,
                 "record_audit",
                 {"action": action, "target": target, "detail": detail, "actor": ADMIN_ACTOR},
             )
+            return result.get("status") == "ok"
         except Exception:
-            # Registry changes are already committed; audit failure must not
-            # turn a successful change into a failed HTTP request.  The daemon
-            # will also see the next config/agent read if it recovers.
-            pass
+            # Keep the committed change and one-time credential available to the operator.
+            logging.getLogger(__name__).warning("Agent audit not confirmed for %s", action)
+            return False
 
     @app.get("/api/agents")
     async def agents_list(request: Request, _: Session = Depends(require_session)) -> Any:
@@ -725,8 +727,8 @@ def create_app(
             )
         except RegistryError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
-        await _agent_audit(request, "admin.agent.create", agent["agent_id"], {"tools": agent["tools"]})
-        return {"agent": agent, "token": token}
+        recorded = await _agent_audit(request, "admin.agent.create", agent["agent_id"], {"tools": agent["tools"]})
+        return {"audit_recorded": recorded, "agent": agent, "token": token}
 
     @app.patch("/api/agents/{agent_id}")
     async def agents_update(
@@ -747,7 +749,7 @@ def create_app(
             )
         except RegistryError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
-        await _agent_audit(
+        recorded = await _agent_audit(
             request,
             "admin.agent.update",
             agent_id,
@@ -757,7 +759,7 @@ def create_app(
                 "display_name": agent["display_name"],
             },
         )
-        return {"agent": agent}
+        return {"audit_recorded": recorded, "agent": agent}
 
     @app.post("/api/agents/{agent_id}/rotate")
     async def agents_rotate(
@@ -769,8 +771,8 @@ def create_app(
             agent, token = await asyncio.to_thread(rotate_token, agent_id, path=_registry_path())
         except RegistryError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
-        await _agent_audit(request, "admin.agent.rotate", agent_id, {})
-        return {"agent": agent, "token": token}
+        recorded = await _agent_audit(request, "admin.agent.rotate", agent_id, {})
+        return {"audit_recorded": recorded, "agent": agent, "token": token}
 
     @app.delete("/api/agents/{agent_id}")
     async def agents_delete(
@@ -783,8 +785,8 @@ def create_app(
             agent = await asyncio.to_thread(delete_agent, agent_id, path=_registry_path())
         except RegistryError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
-        await _agent_audit(request, "admin.agent.delete", agent_id, {"reason": reason})
-        return {"agent": agent}
+        recorded = await _agent_audit(request, "admin.agent.delete", agent_id, {"reason": reason})
+        return {"audit_recorded": recorded, "agent": agent}
 
     @app.get("/api/agents/export")
     async def agents_export(request: Request, _: Session = Depends(require_session)) -> Any:
@@ -803,8 +805,8 @@ def create_app(
             result = await asyncio.to_thread(import_registry, payload, _registry_path())
         except RegistryError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
-        await _agent_audit(request, "admin.agent.import", "registry", {"total": result.get("total")})
-        return result
+        recorded = await _agent_audit(request, "admin.agent.import", "registry", {"total": result.get("total")})
+        return {**result, "audit_recorded": recorded}
 
     # ----- structured runtime config ----------------------------------------
     @app.get("/api/config")
@@ -820,7 +822,7 @@ def create_app(
         _: Session = Depends(require_csrf),
     ) -> Any:
         try:
-            return await _rpc(request, "update_config", {"updates": payload.updates})
+            return await _rpc(request, "update_config", payload.model_dump(exclude_none=True))
         except AdminRPCError as exc:
             # Field validation messages are intentionally operator-facing.
             # Never expose transport/path/credential failures.

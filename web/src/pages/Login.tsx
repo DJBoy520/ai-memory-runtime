@@ -110,7 +110,7 @@ export default function Login() {
           </div>
           <div className="login-brand-foot">
             <SafetyCertificateOutlined />
-            <span>所有管理操作均写入审计日志</span>
+            <span>可在审计日志中核对管理变更</span>
           </div>
         </aside>
 

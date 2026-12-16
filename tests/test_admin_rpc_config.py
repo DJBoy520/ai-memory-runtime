@@ -59,6 +59,21 @@ async def test_config_get_update_and_live_apply(tmp_path: Path):
     saved = json.loads(Path(app.config_overrides_path).read_text())
     assert saved["search"]["default_score_threshold"] == 0.61
     assert saved["model"]["max_batch"] == 24
+    assert cfg.model.max_batch == 16
+    view2 = await app.dispatch_admin_rpc("admin.config.get", {})
+    fields = {f["key"]:f for f in view2["fields"]}
+    assert fields["model.max_batch"]["effective"] == 16
+    assert fields["model.max_batch"]["value"] == 24
+    assert fields["model.max_batch"]["pending"]
+    assert not fields["search.default_score_threshold"]["pending"]
+    assert view2["restart_required"] == ["model.max_batch"]
+    assert view2["version"] > view["version"]
+    with pytest.raises(ValueError, match="version"):
+        await app.dispatch_admin_rpc("admin.config.update", {
+            "updates":{"model.max_batch": 30}, "expected_version": view["version"]})
+    reverted = await app.dispatch_admin_rpc("admin.config.update", {
+        "updates":{"model.max_batch": 16}, "expected_version": view2["version"]})
+    assert not reverted["restart_required"]
     service.close()
     store.close()
 

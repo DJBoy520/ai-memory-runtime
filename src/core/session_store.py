@@ -245,6 +245,7 @@ CREATE TABLE IF NOT EXISTS memory_revisions (
 );
 CREATE INDEX IF NOT EXISTS idx_revisions_mem ON memory_revisions(memory_id);
 CREATE INDEX IF NOT EXISTS idx_mem_lookup ON memories(project_id, type, status);
+CREATE INDEX IF NOT EXISTS idx_mem_browse ON memories(collection_name, created_at DESC, memory_id DESC);
 CREATE INDEX IF NOT EXISTS idx_mem_subject ON memories(subject, predicate);
 CREATE INDEX IF NOT EXISTS idx_mem_point ON memories(qdrant_point_id);
 CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(status);
@@ -448,6 +449,9 @@ class SessionStore:
         else:
             storage_cfg = actual_config
 
+        self.primary_collection = (actual_config.qdrant.collections[0]
+                                   if isinstance(actual_config, AppConfig) and actual_config.qdrant.collections
+                                   else "ai_memory")
         self.db_path = Path(actual_db_path or storage_cfg.sqlite_path)
         self.busy_timeout = busy_timeout if busy_timeout is not None else storage_cfg.busy_timeout
         effective_wal = wal_enabled if wal_enabled is not None else wal_mode
@@ -524,6 +528,9 @@ class SessionStore:
         mem_cols = {row["name"] for row in cursor.fetchall()}
         if mem_cols:
             v2_mem_columns = {
+                # Preserve unknown timestamps in early schemas instead of inventing a creation date.
+                "created_at": "INTEGER",
+                "updated_at": "INTEGER",
                 "status": "TEXT NOT NULL DEFAULT 'ACTIVE'",
                 "qdrant_point_id": "TEXT",
                 "type": "TEXT NOT NULL DEFAULT 'general'",
@@ -2929,16 +2936,56 @@ class SessionStore:
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
 
-    def read_search_candidates(self, collection, ids):
-        """Batch check projected records against committed memory state."""
+    def read_search_candidates(self, collection, ids, *, follow=()):
+        """Read each candidate once, including up to three exact-ID redirects."""
         wanted = list(dict.fromkeys(ids))
         if not wanted:
             return {}
+        # A single statement also snapshots redirects when a separate process writes.
         marks = ",".join("?" for _ in wanted)
-        sql = f"SELECT * FROM memories WHERE collection_name=? AND memory_id IN ({marks})"
+        args = [collection, *wanted]
+        sql = f"SELECT m.*, 0 AS depth FROM memories m WHERE collection_name=? AND memory_id IN ({marks})"
+        if follow:
+            roots = ",".join("?" for _ in follow)
+            sql = f"""
+                WITH RECURSIVE chain AS (
+                    {sql}
+                    UNION ALL
+                    SELECT m.*, c.depth + 1 FROM memories m JOIN chain c
+                      ON m.memory_id=c.superseded_by AND m.collection_name=c.collection_name
+                     WHERE c.depth < 3 AND (c.depth>0 OR c.memory_id IN ({roots}))
+                ) SELECT * FROM chain
+            """
+            args.extend(follow)
         with self._lock:
-            rows = self._get_connection().execute(sql, [collection, *wanted]).fetchall()
+            rows = self._get_connection().execute(sql, args).fetchall()
         return {row["memory_id"]: dict(row) for row in rows}
+
+    def browse_memories(self, collection, filters, limit, before=None):
+        """Keyset scan ordered by commit timestamp and unique ID. No OFFSET or scan cap."""
+        where, args = ["collection_name=?"], [collection]
+        for column, values in (("project_id", filters.projects), ("type", filters.types),
+                               ("UPPER(status)", filters.statuses)):
+            if values:
+                marks = ",".join("?" for _ in values)
+                where.append(f"{column} IN ({marks})")
+                args.extend(values)
+        if filters.prefix:
+            where.append("substr(type,1,?)=?")
+            args.extend([len(filters.prefix), filters.prefix])
+        for predicate, val in (("scope=?", filters.scope or None),
+                               ("created_at>=?", filters.start), ("created_at<=?", filters.end)):
+            if val is not None:
+                where.append(predicate)
+                args.append(val)
+        if before:
+            where.append("(created_at, memory_id) < (?, ?)")
+            args.extend(before)
+        sql = ("SELECT * FROM memories WHERE " + " AND ".join(where) +
+               " ORDER BY created_at DESC, memory_id DESC LIMIT ?")
+        with self._lock:
+            rows = self._get_connection().execute(sql, [*args, limit]).fetchall()
+        return [dict(row) for row in rows]
 
     def get_memory_projection_snapshot(self, memory_id: str) -> Optional[Dict[str, Any]]:
         """单条 SELECT 查询记忆完整状态，返回构造 11 字段投影 payload 所需的全部列"""

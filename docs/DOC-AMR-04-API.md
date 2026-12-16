@@ -29,7 +29,7 @@ AMR v5 采用 **CQRS (命令查询职责分离) + 事务发件箱 (Transactional
 │                          读与检索路径 (双重一致性)                     │
 │                                                                        │
 │   • memory_get: 直读本地 SQLite SSOT ──► 【强一致】(Read-your-writes)  │
-│   • memory_search: 检索 Qdrant 向量索引 ──► 【最终一致】(毫秒级延迟)   │
+│   • memory_search: 主集合 ID 和时间直读 SQLite，语义候选批量核验   │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -38,7 +38,7 @@ AMR v5 采用 **CQRS (命令查询职责分离) + 事务发件箱 (Transactional
    - 响应中携带 `projection_status="pending"` 与 `projection_revision`。写路径零阻塞、零外部网络 I/O。
 2. **强一致读取（Strong Consistency）**：
    - `memory_get` 直接查询 SQLite SSOT，事务提交后立即可见最新版本、元数据与状态。
-3. **最终一致检索（Eventual Consistency）**：
+3. **语义索引的最终一致性（Eventual Consistency）**：
    - `memory_search` 依赖 `OutboxWorker` 单执行者线程异步计算 BGE-M3 嵌入向量并写入 Qdrant。新创建或更新的数据通常在数十至数百毫秒内就绪。
 4. **单写者与锁边界**：
    - `OutboxWorker` 启动时抢占 `$XDG_RUNTIME_DIR/amr-outbox.lock`（OS 级 `fcntl.flock` 独占锁），保证同机单写者避免并发写 Qdrant 发生版本乱序；冲突实例将以退出码 `3` 退出并触发 systemd 重启退避。
@@ -85,7 +85,10 @@ AMR 采用 JSON-RPC 2.0 扩展负数码，所有业务错误均携带机器可�
 
 ### 4.1 `memory_search` (记忆语义检索)
 - **RPC 方法**：`memory.search` / `memory_search`
-- **说明**：基于 Qdrant 向量检索。弱一致（若刚写入正在 pending 则暂未索引）。默认仅返回 `ACTIVE` 现役事实。
+- **说明**：主集合默认只返回 `ACTIVE`。独立标准库按标准号和分块查询，默认排除经确认已撤销和废止的标准。
+- 仅查询主集合时，单个完整 ID 和空查询加时间窗都直接读取 SQLite。时间边界包含端点，按创建时间、ID 降序排列。如返回 `next_cursor`，下一页保留原条件并将其传入 `cursor`。
+- 语义搜索从 Qdrant 召回候选。主集合批量核验 SQLite 中的版本、投影修订、正文和筛选条件。旧投影没有修订号时仍须匹配版本和正文。`discarded_candidates` 统计被剔除的候选。同步期间可能暂缺结果。
+- 多集合部分失败返回 `partial=true` 和 `failed_collections`。所有集合均失败时返回可重试错误 `SEARCH_UNAVAILABLE`（-32007）。
 - 查询中包含完整记忆 ID 时，支持日期格式和候选审核生成的 UUID 格式精确命中，并优先返回。精确命中及替代链的最终目标同样受集合、项目（含配置的 fallback）、类型、scope 和状态筛选约束。精确命中不受向量分数阈值约束；需要立即读取最新值时使用 `memory_get`。
 - **入参**：
 ```json

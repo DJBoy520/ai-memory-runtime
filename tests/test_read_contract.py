@@ -113,6 +113,92 @@ def test_custom_primary_maps_logical_collection(service):
         custom.close()
 
 
+MID = "mem_20261216_000001"
+
+
+def test_new_commit_exact_and_browse_need_no_model_or_index(service):
+    created = asyncio.run(service.memory_create("Not indexed yet", project_id="demo"))
+    mid = created["memory_id"]
+    with patch.object(service.engine, "embed", side_effect=TimeoutError()), \
+         patch.object(service.qdrant.client, "scroll", side_effect=TimeoutError()):
+        assert search(service, mid)["results"][0]["content"] == "Not indexed yet"
+        assert search(service, time_from=103)["results"][0]["memory_id"] == mid
+        assert search(service, "mem_20261216_ffffff")["total"] == 0
+
+
+def test_stale_vector_never_returns_old_text_or_assigns_its_score_to_new_text(service):
+    asyncio.run(service.memory_update(memory_id=MID, content="New committed decision",
+                                      change_reason="change", expected_version=1))
+    res = search(service, "example")
+    assert MID not in {r["memory_id"] for r in res["results"]}
+    assert res["discarded_candidates"] == 1
+    assert search(service, MID)["results"][0]["content"] == "New committed decision"
+    assert search(service, time_to=101)["results"][0]["version"] == 2
+
+
+def test_status_change_and_orphan_are_suppressed_before_projection(service):
+    asyncio.run(service.memory_delete(memory_id=MID, reason="remove"))
+    assert search(service, MID)["total"] == 0
+    assert search(service, "example")["total"] == 1
+    assert search(service, time_from=90, status="DELETED")["results"][0]["memory_id"] == MID
+    service.qdrant.client.set_payload("ai_memory", payload={"memory_id":"mem_20261216_fffffa"}, points=[2])
+    assert search(service, "example")["total"] == 0
+
+
+@pytest.mark.parametrize("change", [
+    {"content": "different body"}, {"projection_revision": 7}, {"version": 3}
+])
+def test_vector_mismatch_is_dropped(service, change):
+    service.qdrant.client.set_payload("ai_memory", payload=change, points=[1])
+    assert [i["memory_id"] for i in search(service, "example")["results"]] == ["mem_20261216_000002"]
+
+
+def test_semantic_results_recheck_scope_and_load_canonical_metadata_in_one_query(service):
+    with service.session_store.locked_write_transaction() as conn:
+        conn.execute("UPDATE memories SET project_id='other' WHERE memory_id=?", (MID,))
+        conn.execute("UPDATE memories SET subject='actual' WHERE project_id='demo'")
+    sql = []
+    conn.set_trace_callback(sql.append)
+    try:
+        result = search(service, "example")
+    finally:
+        conn.set_trace_callback(None)
+    assert [i["subject"] for i in result["results"]] == ["actual"]
+    assert len([s for s in sql if "FROM memories" in s]) == 1
+
+
+def test_browse_cursor_ties_reapply_filters(service):
+    with service.session_store.locked_write_transaction() as conn:
+        conn.execute("UPDATE memories SET created_at=101")
+    first = search(service, time_from=100, limit=1)
+    assert first["results"][0]["memory_id"] == "mem_20261216_000002"
+    second = search(service, time_from=100, limit=1, cursor=first["next_cursor"])
+    assert second["results"][0]["memory_id"] == MID
+    assert not second.get("next_cursor")
+    with pytest.raises(RpcError):
+        search(service, time_from=100, limit=1, cursor="broken")
+    with pytest.raises(RpcError):
+        search(service, "example", cursor=first["next_cursor"])
+
+
+def test_standards_do_not_need_local_rows_and_keep_distinct_chunks(service):
+    for idx in [1, 2]:
+        service.qdrant.client.upsert("crypto_standards", [models.PointStruct(
+            id=idx, vector=[1.0]+[0.0]*1023,
+            payload={"project_id": "demo", "standard_id": "A", "text": "standard",
+                     "created_at": 112, "chunk_idx": idx}
+        )])
+    for params in [{"query": "example"}, {"time_from": 90}]:
+        hits = search(service, collection_name="crypto_standards", **params)["results"]
+        assert sorted(r["chunk_idx"] for r in hits) == [1, 2]
+
+
+@pytest.mark.parametrize("name", ["crypto_standards", "project_docs", " "])
+def test_document_collection_cannot_be_primary_memory(name):
+    with pytest.raises(ValueError, match="primary"):
+        AppConfig(qdrant={"collections": [name]})
+
+
 def test_delete_visible_before_projection(service):
     mid = "mem_20261216_000001"
     with service.session_store.locked_write_transaction() as conn:

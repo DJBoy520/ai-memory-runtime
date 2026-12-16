@@ -4,7 +4,7 @@
 - 信号量被占满（模拟 2 个在途）-> 第三个 degraded 零排队；
 - payload 试图返回不同 content -> 不得覆盖 SQLite content；
 - raw_messages 富化成功/失败两态；
-- SQLite 无行 -> 走 qdrant legacy 路径。
+- SQLite 无行 -> 不返回孤立向量。
 """
 import time
 from unittest.mock import MagicMock
@@ -212,8 +212,8 @@ async def test_memory_get_raw_messages_two_states(service, store, qdrant):
 
 
 @pytest.mark.asyncio
-async def test_memory_get_sqlite_miss_fallback_to_qdrant(service, store, qdrant):
-    """SQLite 无行 -> 退回现 Qdrant legacy 路径（保持旧返回形态，enrichment='ok'）"""
+async def test_memory_get_sqlite_miss_cannot_resurrect_orphans(service, store, qdrant):
+    """SQLite 无行时，旧向量不能覆盖事实源"""
     mid = "mem_legacy_only_in_qdrant"
 
     qdrant.get_point_by_memory_id = MagicMock(
@@ -231,10 +231,5 @@ async def test_memory_get_sqlite_miss_fallback_to_qdrant(service, store, qdrant)
     )
 
     res = await service.memory_get(mid)
-    assert res is not None
-    assert res["memory_id"] == mid
-    assert res["content"] == "Pure legacy content existing only in Qdrant"
-    assert res["status"] == "active"
-    assert res["memory_type"] == "decision"
-    assert res["meta"]["tags"] == ["orphan"]
-    assert res["enrichment"] == "ok"
+    assert res is None
+    qdrant.get_point_by_memory_id.assert_not_called()

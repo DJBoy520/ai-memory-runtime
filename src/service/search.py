@@ -178,52 +178,106 @@ def by_time(item):
     return item["created_at"] or 0, item["memory_id"], item.get("chunk_idx") or 0
 
 
-def search_index(qdrant, name, filters, vector, limit, threshold, ids):
-    hits = []
+def _exact(rows, ids, filters, name):
     for mid in ids:
         resolved, seen = mid, set()
-        for hop in range(4):
-            info = qdrant.get_point_by_memory_id(resolved, collections=[name])
-            if not info:
+        for _ in range(4):
+            p = rows.get(resolved)
+            if not p or resolved in seen:
                 break
-            p = info["payload"]
+            seen.add(resolved)
             target = p.get("superseded_by")
-            if normalize_status(p.get("status")) == "HISTORICAL" and target and "ACTIVE" in filters.statuses:
-                seen.add(resolved)
-                if target in seen:
-                    break
+            if normalize_status(p["status"]) == "HISTORICAL" and target and "ACTIVE" in filters.statuses:
                 resolved = target
                 continue
             if filters.matches(p, name):
                 item = result(p, name, "exact_id", 1.0)
                 item["superseded_from"] = mid if resolved != mid else None
-                hits.append(item)
+                yield item
             break
-    points = qdrant.search_points(
-        collection_name=name, query_vector=vector, limit=limit * (4 if filters.prefix else 1),
-        score_threshold=threshold, allowed_statuses=list(filters.statuses),
-        enforce_status=filters.enforce(name), extra_filter=filters.qdrant_filter(name, with_status=False),
+
+
+def _current(p, row):
+    """Pre-2.5 projections lack revision. Never transfer a score to a different body."""
+    return (row is not None and p.get("version", 1) == row["version"]
+            and p.get("projection_revision", row["projection_revision"]) == row["projection_revision"]
+            and (p.get("content") or p.get("text")) == row["content"])
+
+
+def search_index(service, name, filters, vector, limit, threshold, ids):
+    points = []
+    if vector is not None:
+        points = service.qdrant.search_points(
+            collection_name=name, query_vector=vector, limit=limit * (4 if filters.prefix else 2),
+            score_threshold=threshold, allowed_statuses=list(filters.statuses),
+            enforce_status=filters.enforce(name), extra_filter=filters.qdrant_filter(name, with_status=False),
+        )
+    # Document chunks have their own lifecycle outside the SQLite memory ledger.
+    if name == STANDARDS:
+        return [result(p.payload, name, "semantic", round(float(p.score), 4))
+                for p in points if p.payload and filters.matches(p.payload, name)][:limit], 0
+
+    candidates = [p for p in points if p.payload and p.payload.get("memory_id")]
+    rows = service.session_store.read_search_candidates(
+        name, [*ids, *(p.payload["memory_id"] for p in candidates)], follow=ids
     )
-    for point in points:
-        p = point.payload or {}
-        if filters.matches(p, name):
-            hits.append(result(p, name, "semantic", round(float(point.score), 4)))
-    return hits
+    hits = list(_exact(rows, ids, filters, name))
+    discarded = len(points) - len(candidates)
+    semantic = []
+    for point in candidates:
+        p = point.payload
+        row = rows.get(p["memory_id"])
+        if not _current(p, row) or not filters.matches(row, name):
+            discarded += 1
+            continue
+        item = result(row, name, "semantic", round(float(point.score), 4))
+        if isinstance(p.get("final_score"), (float, int)):
+            item["stored_score"] = round(p["final_score"], 4)
+        semantic.append(item)
+    # created_at_desc reorders only the requested semantic top K.
+    return hits + semantic[:limit], discarded
 
 
-async def search(service, query, names, filters, limit, threshold, sort_by):
-    browse = not (query or "").strip()
+def parse_cursor(cursor):
+    if not isinstance(cursor, str) or len(cursor) > 512:
+        raise RpcInvalidArgument("Invalid time browse cursor")
+    ts, _, mid = cursor.partition(":")
+    try:
+        n = int(ts)
+    except ValueError:
+        raise RpcInvalidArgument("Invalid time browse cursor") from None
+    if not mid or not -(2**63) <= n < 2**63:
+        raise RpcInvalidArgument("Invalid time browse cursor")
+    return n, mid
+
+
+def browse(service, name, filters, limit, before):
+    if name == STANDARDS:
+        return browse_index(service.qdrant, name, filters, limit), 0
+    rows = service.session_store.browse_memories(name, filters, limit + 1, before)
+    return [result(row, name, "time_browse") for row in rows], 0
+
+
+async def search(service, query, names, filters, limit, threshold, sort_by, cursor=None):
+    browsing = not (query or "").strip()
     timed = filters.start is not None or filters.end is not None
-    if not names or (browse and not timed):
+    before = None
+    if cursor is not None:
+        if not (browsing and timed and names == [service._default_collection]):
+            raise RpcInvalidArgument("cursor requires ai_memory time browse")
+        before = parse_cursor(cursor)
+    if not names or (browsing and not timed):
         return {"results": [], "total": 0}
     limit = max(1, min(limit, 20))
-    if browse:
-        jobs = [asyncio.to_thread(browse_index, service.qdrant, name, filters, limit) for name in names]
+    if browsing:
+        jobs = [asyncio.to_thread(browse, service, name, filters, limit, before) for name in names]
     else:
         ids = list(dict.fromkeys(MEMORY_ID.findall(query)))[:limit]
-        vector = (await service.engine.embed([query]))[0]
-        jobs = [asyncio.to_thread(search_index, service.qdrant, name, filters, vector, limit, threshold, ids)
+        only_id = names == [service._default_collection] and MEMORY_ID.fullmatch(query.strip())
+        vector = None if only_id else (await service.engine.embed([query]))[0]
+        jobs = [asyncio.to_thread(search_index, service, name, filters, vector, limit, threshold, ids)
                 for name in names]
+    discarded = 0
     failed, exact, ranked = [], [], []
     for name, rows in zip(names, await asyncio.gather(*jobs, return_exceptions=True)):
         if isinstance(rows, asyncio.CancelledError):
@@ -232,22 +286,13 @@ async def search(service, query, names, filters, limit, threshold, sort_by):
             logger.error("Read failed for %s (%s)", name, type(rows).__name__)
             failed.append(name)
             continue
-        # 2.4 retains index-only legacy records, but a committed deletion,
-        # edit or status change always takes precedence over its projection.
-        current = {}
-        if name != STANDARDS and rows:
-            current = await asyncio.to_thread(
-                service.session_store.read_search_candidates, name, [r["memory_id"] for r in rows]
-            )
-        for item in rows:
-            row = current.get(item["memory_id"])
-            if row and (not filters.matches(row, name) or item["version"] != row["version"]
-                        or item["content"] != row["content"]):
-                continue
+        hits, rejected = rows
+        discarded += rejected
+        for item in hits:
             (exact if item["matched_by"] == "exact_id" else ranked).append(item)
     if len(failed) == len(names):
         raise RpcSearchUnavailable("Search backend unavailable", data={"failed_collections": failed})
-    if browse or sort_by == "created_at_desc":
+    if browsing or sort_by == "created_at_desc":
         ranked.sort(key=by_time, reverse=True)
     else:
         ranked.sort(key=lambda x: (x["score"], x["updated_at"] or 0), reverse=True)
@@ -259,13 +304,18 @@ async def search(service, query, names, filters, limit, threshold, sort_by):
     response = {"results": items, "total": len(items)}
     if failed:
         response.update(partial=True, failed_collections=failed)
-    if browse:
+    if discarded:
+        response["discarded_candidates"] = discarded
+    if browsing:
+        if names == [service._default_collection] and len(unique) > limit:
+            last = items[-1]
+            response["next_cursor"] = f"{last['created_at']}:{last['memory_id']}"
         response["matched_by_note"] = "time_browse (empty query + time window)"
     if sort_by == "created_at_desc":
         response["sort_by"] = sort_by
     if timed:
         response["time_window"] = {"from": filters.start, "to": filters.end}
-        key = "scanned_missing_created_at" if browse else "returned_missing_created_at"
+        key = "scanned_missing_created_at" if browsing else "returned_missing_created_at"
         response["coverage"] = {key: 0, "note": "Records without created_at cannot be time-filtered"}
     if STANDARDS in names and not filters.include_obsolete:
         response["validity_filter"] = {"applied": True, "include_obsolete": False,

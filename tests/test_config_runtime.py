@@ -49,3 +49,20 @@ def test_config_view_masks_secret_and_marks_source(tmp_path: Path) -> None:
     assert fields["search.default_score_threshold"]["source"] == "override"
     assert fields["qdrant.api_key"]["type"] == "secret"
     assert fields["qdrant.api_key"]["value"] is None
+
+
+def test_saved_secret_never_visible_and_pending_clears_at_restart(tmp_path):
+    overrides = tmp_path / "runtime" / "overrides.json"
+    save_overrides({"qdrant.api_key": "private-sample"}, overrides)
+    view = config_view(AppConfig(), overrides)
+    assert "private-sample" not in str(view)
+    assert view["restart_required"] == ["qdrant.api_key"]
+    assert not config_view(load_config_with_overrides(tmp_path / 'base', overrides), overrides)["restart_required"]
+
+
+def test_corrupt_overrides_not_silently_replaced(tmp_path):
+    overrides = tmp_path/"overrides.json"
+    overrides.write_text("{bad")
+    with pytest.raises(ValueError):
+        save_overrides({"model.max_batch": 4}, overrides)
+    assert overrides.read_text() == "{bad"

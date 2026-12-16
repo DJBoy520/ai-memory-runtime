@@ -33,7 +33,7 @@ CPU 可运行 · 单机部署 · SQLite 为唯一事实源 · MCP 接入
 
 前置：Docker + Compose v2、一个可用的 Qdrant（准备 API Key）、BGE-M3 模型（约 2.2 GB）、`openssl`。
 
-镜像：`docker pull ckddkk/amr:2.4.1`（daemon、HTTPS 网关与管理控制台共用同一镜像）。
+镜像：`docker pull ckddkk/amr:2.5.0`（daemon、HTTPS 网关与管理控制台共用同一镜像）。
 
 ```bash
 # 1. 从官方源下载模型（只需一次）
@@ -103,7 +103,7 @@ chmod 600 /tmp/amr-admin-password
 
 # 2. 写入 compose 环境（示例：LAN 8444 + 复用网关证书）
 cat >> .env <<'EOF'
-AMR_VERSION=2.4.1
+AMR_VERSION=2.5.0
 AMR_ADMIN_HOST_IP=192.0.2.10
 AMR_ADMIN_PORT=8444
 AMR_ADMIN_TLS_ENABLED=1
@@ -142,7 +142,7 @@ docker compose --profile admin up -d
 | 工具 | 用途 |
 |:---|:---|
 | `memory_create` | 创建记忆，立即落盘，返回 `projection_status` |
-| `memory_search` | 语义检索，支持项目、集合、时间范围和状态过滤 |
+| `memory_search` | 单 ID 查询、时间分页及语义检索，支持项目、集合、时间范围和状态过滤 |
 | `memory_get` | 按 ID 强一致读取 |
 | `memory_update` | CAS 更新，必须带 `expected_version` 和 `change_reason` |
 | `memory_history` | 查看修订历史 |
@@ -169,7 +169,7 @@ Claude Code / Codex / OpenClaw / Hermes / OpenCode / DSH
 ```
 
 - **写**：记忆正文与 Outbox 任务在同一个 SQLite 事务提交，立即返回 `pending`，不等待向量索引。
-- **读**：`memory_get` 直读 SQLite，读到刚写入的内容；`memory_search` 查 Qdrant，索引完成后可见。
+- **读取当前记忆**时，`memory_get`、主集合单 ID 搜索和时间浏览从 SQLite 读取已提交内容。语义搜索先查询 Qdrant，再批量核对 SQLite。索引追赶时可能暂缺新内容，旧版本也会被过滤。
 - **投影**：同机只允许一个 OutboxWorker 持有 `flock`，避免并发写 Qdrant 导致版本乱序。
 - **状态**：`ACTIVE`、`PENDING_VERIFY`、`CONFLICT`、`HISTORICAL`、`TEMPORARY`、`DELETED`。
 
@@ -194,7 +194,7 @@ Claude Code / Codex / OpenClaw / Hermes / OpenCode / DSH
 
 ## 版本说明
 
-当前发布线为 **2.4.x**，Docker 镜像 `ckddkk/amr:2.4.1`。`2.x` 是接入架构版本（HTTPS MCP、适配器、客户端插件）；历史上 `v5.x` 标签描述的是内部存储/协议版本，两者不是同一条版本线。详见 [版本线说明](https://github.com/DJBoy520/ai-memory-runtime/blob/main/docs/DOC-AMR-08-VERSIONING.md)。
+当前发布线为 **2.5.x**，Docker 镜像 `ckddkk/amr:2.5.0`。`2.x` 是接入架构版本（HTTPS MCP、适配器、客户端插件）；历史上 `v5.x` 标签描述的是内部存储/协议版本，两者不是同一条版本线。详见 [版本线说明](https://github.com/DJBoy520/ai-memory-runtime/blob/main/docs/DOC-AMR-08-VERSIONING.md)。
 
 ## 文档
 

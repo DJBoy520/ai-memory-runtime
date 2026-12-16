@@ -175,53 +175,16 @@ async def test_v3_superseded_redirect_in_search(test_env):
     同时验证可见性过滤与循环防环。
     """
     service = test_env["service"]
-    qdrant = test_env["qdrant"]
-
+    store = test_env["store"]
     mid_v1 = "mem_20261110_000001"
     mid_v2 = "mem_20261110_000002"
     mid_v3 = "mem_20261110_000003"
-
-    # 在 Qdrant 中放置三条记忆构成接替链：v1 -> v2 -> v3 (active)
-    now = int(time.time())
-    qdrant.points[mid_v1] = {
-        "id": "pt_1",
-        "payload": {
-            "memory_id": mid_v1,
-            "version": 1,
-            "content": "Arch v1 (outdated)",
-            "status": "HISTORICAL",
-            "superseded_by": mid_v2,
-            "type": "decision/arch",
-            "created_at": now - 200,
-            "updated_at": now - 100,
-        },
-    }
-    qdrant.points[mid_v2] = {
-        "id": "pt_2",
-        "payload": {
-            "memory_id": mid_v2,
-            "version": 2,
-            "content": "Arch v2 (interim)",
-            "status": "HISTORICAL",
-            "superseded_by": mid_v3,
-            "type": "decision/arch",
-            "created_at": now - 100,
-            "updated_at": now - 50,
-        },
-    }
-    qdrant.points[mid_v3] = {
-        "id": "pt_3",
-        "payload": {
-            "memory_id": mid_v3,
-            "version": 3,
-            "content": "Arch v3 (current consensus)",
-            "status": "ACTIVE",
-            "superseded_by": None,
-            "type": "decision/arch",
-            "created_at": now - 50,
-            "updated_at": now,
-        },
-    }
+    for mid, text in [(mid_v1, "Arch v1 (outdated)"), (mid_v2, "Arch v2 (interim)"),
+                      (mid_v3, "Arch v3 (current consensus)")]:
+        store.create_memory_v3(memory_id=mid, content=text, type="decision/arch")
+    with store.locked_write_transaction() as conn:
+        conn.executemany("UPDATE memories SET status='HISTORICAL', superseded_by=? WHERE memory_id=?",
+                         [(mid_v2, mid_v1), (mid_v3, mid_v2)])
 
     # 检索携带过期的 mid_v1
     search_res = await service.memory_search(
@@ -238,24 +201,12 @@ async def test_v3_superseded_redirect_in_search(test_env):
     assert hit["status"] == "ACTIVE"
 
     # 验证防环机制：构造环形接替链 A -> B -> A
-    mid_loop_a = "mem_20261110_loop01"
-    mid_loop_b = "mem_20261110_loop02"
-    qdrant.points[mid_loop_a] = {
-        "id": "pt_loop_a",
-        "payload": {
-            "memory_id": mid_loop_a,
-            "status": "HISTORICAL",
-            "superseded_by": mid_loop_b,
-        },
-    }
-    qdrant.points[mid_loop_b] = {
-        "id": "pt_loop_b",
-        "payload": {
-            "memory_id": mid_loop_b,
-            "status": "HISTORICAL",
-            "superseded_by": mid_loop_a,
-        },
-    }
+    mid_loop_a, mid_loop_b = "mem_20261110_00000a", "mem_20261110_00000b"
+    for mid in (mid_loop_a, mid_loop_b):
+        store.create_memory_v3(memory_id=mid, content="cycle")
+    with store.locked_write_transaction() as conn:
+        conn.executemany("UPDATE memories SET status='HISTORICAL', superseded_by=? WHERE memory_id=?",
+                         [(mid_loop_b, mid_loop_a), (mid_loop_a, mid_loop_b)])
 
     # 查询包含 loop_a：应当在 3 跳内安全终止，且因最终点不是 ACTIVE 而受可见性约束过滤
     loop_res = await service.memory_search(

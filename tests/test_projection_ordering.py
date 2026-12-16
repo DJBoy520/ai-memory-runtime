@@ -127,8 +127,8 @@ def insert_test_memory(
 
 
 @pytest.mark.asyncio
-async def test_v3_projection_11_fields(test_setup):
-    """验证 v3 任务按 revision 投影 11 字段且 status 大写规范化"""
+async def test_v3_projection_includes_revision_and_creation_time(test_setup):
+    """验证 v3 任务投影包含 revision 与时间且 status 大写规范化"""
     store = test_setup["store"]
     worker = test_setup["worker"]
     qdrant = test_setup["qdrant"]
@@ -159,7 +159,7 @@ async def test_v3_projection_11_fields(test_setup):
     processed = await worker.run_once()
     assert processed == 1
 
-    # 验证 Qdrant upsert 收到 11 字段完整 payload
+    # 验证 Qdrant upsert 收到完整 payload
     assert len(qdrant.upserted_points) == 1
     pt = qdrant.upserted_points[0]
     assert pt["id"] == point_id
@@ -168,9 +168,10 @@ async def test_v3_projection_11_fields(test_setup):
     payload = pt["payload"]
     expected_keys = {
         "memory_id", "version", "content", "project_id", "type", "status",
-        "created_by_agent", "updated_by_agent", "updated_at", "superseded_by", "scope"
+        "created_by_agent", "updated_by_agent", "updated_at", "superseded_by", "scope", "created_at", "projection_revision"
     }
     assert set(payload.keys()) == expected_keys
+    assert payload["projection_revision"] == 1
     assert payload["memory_id"] == mid
     assert payload["content"] == "AMR Single-Writer Architecture"
     assert payload["status"] == "ACTIVE"  # 规范化大写

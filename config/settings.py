@@ -92,6 +92,13 @@ class QdrantConfig(BaseModel):
         default_factory=lambda: ["ai_memory", "crypto_standards", "project_docs"]
     )
 
+    @model_validator(mode="after")
+    def validate_primary(self) -> "QdrantConfig":
+        if self.collections and (not self.collections[0].strip() or
+                                 self.collections[0] in {"crypto_standards", "project_docs"}):
+            raise ValueError("primary collection must be a memory collection")
+        return self
+
 
 class SearchConfig(BaseModel):
     """检索语义契约配置（契约 v1，见 DOC-AMR-04-API「检索语义契约 v1」节）"""

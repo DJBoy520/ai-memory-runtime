@@ -224,7 +224,7 @@ export default function AppLayout() {
         <Footer className="app-footer">
           <Space split={<span className="footer-dot">·</span>}>
             <span>AMR 管理控制台</span>
-            <span>所有管理操作均写入审计日志</span>
+            <span>可在审计日志中核对管理变更</span>
           </Space>
         </Footer>
       </Layout>

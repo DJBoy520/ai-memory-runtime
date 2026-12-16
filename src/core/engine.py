@@ -373,6 +373,15 @@ class BGEM3Engine:
                 self._idle_timer.cancel()
                 self._idle_timer = None
 
+    def set_idle_timeout(self, seconds: int) -> None:
+        """Re-arm idle eviction without interrupting a load or inference."""
+        with self._queue_lock, self._state_lock:
+            self.idle_timeout_seconds = seconds
+            self._cancel_idle_timer()
+            if not self._closed and not self._active_requests and self._state in (ModelState.READY, ModelState.IDLE):
+                self._state = ModelState.IDLE if seconds > 0 else ModelState.READY
+                self._schedule_idle_unload()
+
     def _schedule_idle_unload(self):
         """重置并启动闲置卸载定时器"""
         if self.idle_timeout_seconds <= 0:
@@ -393,6 +402,10 @@ class BGEM3Engine:
     def _on_idle_timeout(self):
         """定时器触发卸载逻辑"""
         with self._queue_lock, self._state_lock:
+            # A cancelled timer may already be waiting for the lock.
+            caller = threading.current_thread()
+            if isinstance(caller, threading.Timer) and caller is not self._idle_timer:
+                return
             if self._state != ModelState.IDLE or self._active_requests > 0:
                 return
             self._state = ModelState.UNLOADING

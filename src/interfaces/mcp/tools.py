@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 TOOL_DEFINITIONS = [
     {
         "name": "memory_search",
-        "description": "Search shared memories for relevant context. Defaults to ACTIVE; include_history includes historical facts. project_id includes configured global/general fallbacks and is not an authorization boundary. Search uses an asynchronously updated index: an empty result does not prove absence, especially just after a write. Use memory_get by ID for current committed state.",
+        "description": "Search shared memories for relevant context. Defaults to ACTIVE; include_history includes historical facts. project_id includes configured global/general fallbacks and is not an authorization boundary. A single memory ID or time browse reads committed SQLite data. Semantic search verifies indexed candidates against SQLite. New writes may be absent until indexed. Retry failures or partial results before assuming absence.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -70,6 +70,10 @@ TOOL_DEFINITIONS = [
                 "time_to": {
                     "type": "string",
                     "description": "Optional upper time bound for created_at: epoch seconds or ISO-8601. With an empty query this becomes a pure time browse (newest first). To find 'yesterday's memories', pass yesterday 00:00 to today 00:00 in the server timezone with an empty query."
+                },
+                "cursor": {
+                    "type": "string",
+                    "description": "For ai_memory time browsing, pass next_cursor with the same time window and filters to continue."
                 },
                 "sort_by": {
                     "type": "string",

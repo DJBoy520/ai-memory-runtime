@@ -126,8 +126,11 @@ async def test_idle_timeout_positive_enabled():
         assert engine.state == ModelState.IDLE
         assert engine._idle_timer is not None
 
-        # 等待定时器触发
-        await asyncio.sleep(0.3)
+        # Wait for the actual callback, including garbage collection on a busy host.
+        timer = engine._idle_timer
+        assert timer.interval == 0.15
+        await asyncio.to_thread(timer.join, 3.0)
+        assert not timer.is_alive()
         assert engine.state == ModelState.UNLOADED
         assert engine.model is None
         assert engine.tokenizer is None
@@ -154,5 +157,23 @@ def test_direct_on_idle_timeout_invocation():
         assert engine.state == ModelState.UNLOADED
         assert engine.model is None
         assert engine.tokenizer is None
+    finally:
+        engine.close()
+
+
+@pytest.mark.asyncio
+async def test_live_timeout_replaces_timer_and_can_disable():
+    engine = BGEM3Engine(config=ModelConfig(device="cpu", fp16=False, idle_timeout_seconds=60))
+    try:
+        engine.model, engine.tokenizer = DummyModel(), DummyTokenizer()
+        engine._set_state(ModelState.READY)
+        await engine.embed(["reschedule"])
+        old = engine._idle_timer
+        engine.set_idle_timeout(120)
+        assert old.finished.is_set() and engine._idle_timer.interval == 120
+        engine.set_idle_timeout(0)
+        assert engine._idle_timer is None and engine.state == ModelState.READY
+        engine.set_idle_timeout(10)
+        assert engine._idle_timer.interval == 10
     finally:
         engine.close()

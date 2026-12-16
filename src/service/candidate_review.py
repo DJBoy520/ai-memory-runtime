@@ -164,7 +164,7 @@ def approve_candidate(store, candidate_id, project_id, agent_id, expected_versio
             result = store.update_memory_v3(memory_id=memory_id, content=row["content"], expected_version=expected_version, change_reason=change_reason.strip(), agent_id=agent_id, cursor=cursor)
         else:
             memory_id = "mem_" + uuid.uuid4().hex
-            result = store.create_memory_v3(memory_id=memory_id, content=row["content"], project_id=project_id.strip(), type="general", status="ACTIVE", created_by_agent=agent_id, source_refs=source_refs, cursor=cursor)
+            result = store.create_memory_v3(memory_id=memory_id, content=row["content"], project_id=project_id.strip(), type="general", status="ACTIVE", created_by_agent=agent_id, source_refs=source_refs, collection_name=store.primary_collection, cursor=cursor)
         cursor.execute("UPDATE curation_candidates SET state = 'APPLIED', memory_id = ?, processed_at = ? WHERE candidate_id = ? AND state = 'PROPOSED'", (memory_id, int(time.time()), candidate_id))
         if cursor.rowcount != 1:
             raise ValueError("Candidate was changed concurrently")

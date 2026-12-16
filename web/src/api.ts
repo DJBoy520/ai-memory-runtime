@@ -518,9 +518,9 @@ export const api = {
     return normalizeRuntimeConfig(await request<unknown>('/api/config'));
   },
 
-  async updateConfig(updates: Record<string, unknown>): Promise<ConfigUpdateResult> {
+  async updateConfig(updates: Record<string, unknown>, expectedVersion?: number): Promise<ConfigUpdateResult> {
     return normalizeConfigUpdateResult(
-      await request<unknown>('/api/config', { method: 'PATCH', body: { updates } }),
+      await request<unknown>('/api/config', { method: 'PATCH', body: { updates, expected_version: expectedVersion } }),
     );
   },
 

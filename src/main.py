@@ -22,12 +22,9 @@ if _PROJECT_ROOT not in sys.path:
 
 from src.admin import read_api
 from src.config_runtime import (
-    apply_runtime_updates,
+    update_runtime_config,
     config_view,
     load_config_with_overrides,
-    save_overrides,
-    set_config_value,
-    validate_updates,
 )
 from config.settings import check_and_fix_file_permissions, load_config
 from src.core.engine import BGEM3Engine
@@ -175,10 +172,11 @@ async def _record_admin_audit(
     action: str,
     target: str,
     detail: Any,
-) -> None:
+) -> bool:
     """Best-effort admin audit; never turns a committed write into an RPC error."""
     try:
         await asyncio.to_thread(store.record_admin_audit, actor, action, target, detail)
+        return True
     except Exception:
         logger.warning(
             "Failed to record admin audit (action=%s, target=%s)",
@@ -186,6 +184,7 @@ async def _record_admin_audit(
             target,
             exc_info=True,
         )
+        return False
 
 
 class RequestContextFilter(logging.Filter):
@@ -293,6 +292,7 @@ class AMRApplication:
                     collection_name=params.get("collection_name"),
                     time_from=params.get("time_from"),
                     time_to=params.get("time_to"),
+                    cursor=params.get("cursor"),
                     sort_by=params.get("sort_by") or "relevance",
                     include_obsolete=bool(params.get("include_obsolete", False)),
                 )
@@ -724,39 +724,18 @@ class AMRApplication:
                     raise RpcInvalidArgument("Parameter 'updates' must be a non-empty object.")
                 actor = _admin_actor(params)
                 try:
-                    normalized, restart_keys = await asyncio.to_thread(
-                        validate_updates, updates, self.config
+                    response = await asyncio.to_thread(
+                        update_runtime_config, self, updates, params.get("expected_version")
                     )
                 except ValueError as exc:
                     raise RpcInvalidArgument(str(exc)) from None
-                try:
-                    await asyncio.to_thread(
-                        save_overrides, normalized, self.config_overrides_path
-                    )
                 except OSError as exc:
                     raise RpcInvalidArgument("config overrides could not be saved") from exc
-                # Keep the live config model in sync so the UI shows saved
-                # values even when a restart is still required.
-                for key, value in normalized.items():
-                    set_config_value(self.config, key, value)
-                restart = await asyncio.to_thread(
-                    apply_runtime_updates, self, normalized
+                response["audit_recorded"] = await _record_admin_audit(
+                    self.session_store, actor, "admin.config.update", "config",
+                    {"keys": response["updated"], "restart_required": response["restart_required"]},
                 )
-                restart = sorted(set(restart) | set(restart_keys))
-                await _record_admin_audit(
-                    self.session_store,
-                    actor,
-                    "admin.config.update",
-                    "config",
-                    {"keys": sorted(normalized), "restart_required": restart},
-                )
-                return {
-                    "updated": sorted(normalized),
-                    "restart_required": restart,
-                    "config": await asyncio.to_thread(
-                        config_view, self.config, self.config_overrides_path
-                    ),
-                }
+                return response
             elif method == "admin.audit.record":
                 actor = _admin_actor(params)
                 action = _admin_required_text(params, "action", _ADMIN_TEXT_MAX)
@@ -764,10 +743,10 @@ class AMRApplication:
                 detail = params.get("detail")
                 if detail is not None and not isinstance(detail, dict):
                     raise RpcInvalidArgument("Parameter 'detail' must be an object.")
-                await _record_admin_audit(
+                recorded = await _record_admin_audit(
                     self.session_store, actor, action, target, detail or {}
                 )
-                return {"status": "ok"}
+                return {"status": "ok" if recorded else "failed"}
             elif method in ("status.metrics", "status_metrics", "admin.metrics"):
                 return METRICS.snapshot()
             elif method in (

@@ -60,7 +60,7 @@ class MemoryService:
         )
         self.engine = engine or BGEM3Engine(config=self.config.model)
         self.qdrant = qdrant_manager or QdrantManager.get_instance(config=self.config.qdrant)
-        self.session_store = session_store or SessionStore(config=self.config.storage)
+        self.session_store = session_store or SessionStore(config=self.config)
         self._cached_tokenizer = None
         self._enrich_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mem_enrich")
         self._enrich_semaphore = threading.Semaphore(2)
@@ -195,10 +195,11 @@ class MemoryService:
         time_to: Optional[Union[int, float, str]] = None,
         sort_by: str = "relevance",
         include_obsolete: bool = False,
+        cursor: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         记忆语义检索（检索语义契约 v1，见 DOC-AMR-04-API；v2 增补见 DOC-AMR-04 §集合与时间）
-        - 生成 query 的 1024 维向量；
+        - 主集合单 ID 和时间浏览直读 SQLite。语义检索批量核对候选版本和正文。
         - 并行在指定的 collections 中检索；
         - 作用域：显式传 project_id → [传入值] ∪ project_fallback_ids；不传 → 全库；
         - 状态可见性：默认仅 ACTIVE；include_history 追加 HISTORICAL/SUPERSEDED；
@@ -208,7 +209,7 @@ class MemoryService:
         v2 增补（2026-11-21，多模型共识终版方案）：
         - collection_name：读侧集合选择，服务端白名单 [ai_memory, crypto_standards]；
           拒绝 project_docs 与 all 展开语义（越权防御）；
-        - time_from/time_to：epoch 秒或 ISO-8601（naive 按服务时区补全），Qdrant created_at range 过滤；
+        - time_from/time_to：epoch 秒或 ISO-8601（naive 按服务时区补全），按 created_at 过滤；
         - 空 query + 时间窗：纯时间浏览（created_at 倒序 keyset）；
         - sort_by=created_at_desc：语义召回后按创建时间倒序重排；
         - include_obsolete：废止感知软过滤（crypto_standards），默认排除 verified 的 obsolete/withdrawn。
@@ -218,7 +219,7 @@ class MemoryService:
         filters = search.Filters.parse(cfg, project_id, type or memory_type, scope, status,
                                        include_history, time_from, time_to, include_obsolete)
         threshold = cfg.default_score_threshold if score_threshold is None else score_threshold
-        return await search.search(self, query, names, filters, limit, threshold, sort_by)
+        return await search.search(self, query, names, filters, limit, threshold, sort_by, cursor)
 
     async def memory_record(
         self,
@@ -245,7 +246,8 @@ class MemoryService:
         if not content or not content.strip():
             raise ValueError("content must not be empty")
 
-        collection_name = collection_name or self._default_collection
+        if not collection_name or collection_name == "ai_memory":
+            collection_name = self._default_collection
         now_ts = int(time.time())
         primary_memory_id = self._generate_memory_id()
         tags = tags or []
@@ -355,64 +357,14 @@ class MemoryService:
         - SQLite 命中时，权威字段全部取自 SQLite，绝不被 payload 覆盖；
         - 富化唯一 legacy 键：meta.tags、parent_memory_id、chunk_index、total_chunks、session_id、source_message_ids、raw_messages；
         - 工程约束：专用线程池(2)，信号量(2)非阻塞获取(拿不到立即 degraded)，wait_for(0.2s)超时降级；
-        - SQLite 无行时退回 Qdrant 路径 (enrichment="ok")；
+        - SQLite 无行时返回 None，不允许旧投影恢复已不存在的记忆；
         - SQLite 自身异常如实抛出。
         """
         # 1. 尝试从 SQLite (SSOT) 读取
         mem_row = await asyncio.to_thread(self.session_store.get_memory, memory_id)
 
-        # 2. SQLite 无行：退回现 Qdrant 路径（保持旧返回形态，enrichment="ok"）
         if mem_row is None:
-            point_info = await asyncio.to_thread(self.qdrant.get_point_by_memory_id, memory_id)
-            if not point_info:
-                return None
-
-            payload = point_info["payload"] or {}
-            sess_id = payload.get("session_id")
-            src_msg_ids = payload.get("source_message_ids") or []
-
-            raw_messages: List[Dict[str, Any]] = []
-            if sess_id and src_msg_ids:
-                try:
-                    db_msgs = await asyncio.to_thread(
-                        self.session_store.get_messages,
-                        session_id=sess_id,
-                        message_ids=src_msg_ids,
-                    )
-                    raw_messages = [
-                        {
-                            "message_id": m.get("message_id"),
-                            "role": m.get("role"),
-                            "content": m.get("content"),
-                            "timestamp": m.get("timestamp"),
-                        }
-                        for m in (db_msgs or [])
-                    ]
-                except Exception as e:
-                    logger.error(f"Failed to fetch raw messages for session {sess_id}: {e}")
-
-            p_type = payload.get("type") or payload.get("memory_type", "general")
-            return {
-                "memory_id": payload.get("memory_id"),
-                "parent_memory_id": payload.get("parent_memory_id"),
-                "chunk_index": payload.get("chunk_index", 0),
-                "total_chunks": payload.get("total_chunks", 1),
-                "content": payload.get("content", ""),
-                "memory_type": p_type,
-                "type": p_type,
-                "status": payload.get("status"),
-                "superseded_by": payload.get("superseded_by"),
-                "scope": payload.get("scope"),
-                "project_id": payload.get("project_id"),
-                "source_agent": payload.get("source_agent"),
-                "session_id": sess_id,
-                "source_message_ids": src_msg_ids,
-                "raw_messages": raw_messages,
-                "meta": payload.get("meta", {}),
-                "created_at": payload.get("created_at"),
-                "updated_at": payload.get("updated_at"),
-                "enrichment": "ok",
-            }
+            return None
 
         # 3. SQLite 命中：提取权威字段（绝不被 payload 覆盖）
         mid = mem_row["memory_id"]

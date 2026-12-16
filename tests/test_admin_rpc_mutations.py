@@ -472,3 +472,16 @@ def test_reject_candidate_is_atomic_and_idempotent_under_concurrency(tmp_path):
             ).fetchone()[0] == 0
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_audit_rpc_reports_storage_failure(app, monkeypatch):
+    application, store = app
+
+    def unavailable(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "record_admin_audit", unavailable)
+    result = await application.dispatch_admin_rpc(
+        "admin.audit.record", {"action": "admin.agent.update", "target": "example"})
+    assert result == {"status": "failed"}

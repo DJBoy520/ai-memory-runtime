@@ -380,12 +380,14 @@ export interface AgentUpdatePayload {
 }
 
 export interface AgentMutationResult {
+  auditRecorded?: boolean;
   agent: AgentRecord;
   /** Returned only by create/rotate; displayed once and never persisted. */
   token?: string;
 }
 
 export interface AgentImportResult {
+  auditRecorded?: boolean;
   created?: number;
   total?: number;
 }
@@ -420,6 +422,8 @@ export interface ConfigField {
   help?: string;
   value: unknown;
   configured?: boolean;
+  effective: unknown;
+  pending: boolean;
   source: 'config' | 'override';
   editable: boolean;
   raw: JsonRecord;
@@ -435,6 +439,7 @@ export interface RuntimeConfig {
 }
 
 export interface ConfigUpdateResult {
+  auditRecorded?: boolean;
   updated: string[];
   restartRequired: string[];
   /** Present in the 2.4.0 daemon response; used to refresh controls at once. */

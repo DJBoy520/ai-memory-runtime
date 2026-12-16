@@ -22,6 +22,7 @@ def test_agent_crud_and_token_visibility(tmp_path: Path, monkeypatch) -> None:
         json={"agent_id": "new_agent", "tools": ["memory_search", "memory_get"], "enabled": True},
     )
     assert created.status_code == 200, created.text
+    assert created.json()["audit_recorded"] is True
     token = created.json()["token"]
     assert token and len(token) >= 32
 
@@ -94,3 +95,20 @@ def test_config_endpoints(tmp_path: Path) -> None:
     assert updated.status_code == 200
     assert updated.json()["updated"] == ["model.device"]
     assert any(call[0] == "update_config" for call in fake.calls)
+
+
+def test_registry_commit_survives_audit_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMR_AGENT_REGISTRY_FILE", str(tmp_path / "registry.json"))
+    app, fake, _ = make_app(tmp_path)
+    client = TestClient(app)
+    csrf = login(client)
+
+    def unavailable(**params):
+        raise TimeoutError("offline")
+
+    monkeypatch.setattr(fake, "record_audit", unavailable)
+    created = client.post("/api/agents", headers=csrf_headers(csrf),
+                          json={"agent_id": "isolated", "tools": ["memory_search"]})
+    assert created.status_code == 200 and created.json()["token"]
+    assert created.json()["audit_recorded"] is False
+    assert client.get("/api/agents").json()["agents"][0]["agent_id"] == "isolated"
