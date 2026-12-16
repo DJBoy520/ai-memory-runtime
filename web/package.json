@@ -1,9 +1,9 @@
 {
   "name": "amr-admin-console",
   "private": true,
-  "version": "2.4.0",
+  "version": "2.4.1",
   "type": "module",
-  "description": "AMR 2.4.0 管理控制台（React + Ant Design）",
+  "description": "AMR 2.4.1 管理控制台（React + Ant Design）",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",

@@ -13,6 +13,7 @@ __pycache__
 data/
 models/
 config/config.yaml
+config/config.dev.yaml
 config/*.local.yaml
 config/*.bak-*
 *.db
@@ -54,7 +55,7 @@ web/dist/
 web/.vite/
 
 # Admin console state
-admin/
+/admin/
 
 # Agent registry and runtime config overrides (may contain token hashes / secrets)
 /agents/

@@ -76,10 +76,10 @@ def test_build_runtime_passes_the_same_authenticator_to_build_app(monkeypatch):
 
 
 @pytest.mark.parametrize("authenticator", [None, {}, "not-an-authenticator", object()])
-def test_build_runtime_rejects_non_token_authenticator(tmp_path, authenticator):
+def test_build_runtime_rejects_missing_authenticate_method(tmp_path, authenticator):
     business, admin = _sockets(tmp_path)
 
-    with pytest.raises(TypeError, match="TokenAuthenticator"):
+    with pytest.raises(TypeError, match=r"authenticate\(\)"):
         build_runtime(
             business_socket=business,
             admin_socket=admin,

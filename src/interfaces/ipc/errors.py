@@ -91,3 +91,8 @@ class RpcIdempotencyConflict(RpcError):
 
     code = -32006
     error_code = "IDEMPOTENCY_CONFLICT"
+
+
+class RpcSearchUnavailable(RpcError):
+    code = -32007
+    error_code = "SEARCH_UNAVAILABLE"

@@ -67,6 +67,7 @@ _AMR_ERROR_MAP: dict[int, tuple[str, bool, tuple[str, ...]]] = {
     -32004: ("QUEUE_FULL", True, ("active_requests", "max_queue_size")),
     -32005: ("NOT_FOUND", False, ("memory_id",)),
     -32006: ("IDEMPOTENCY_CONFLICT", False, ("op", "existing_memory_id")),
+    -32007: ("SEARCH_UNAVAILABLE", True, ()),
     -32010: ("REGISTRY_UNAVAILABLE", True, ()),
     -32601: ("METHOD_NOT_FOUND", False, ()),
     -32602: ("INVALID_ARGUMENT", False, ("field",)),

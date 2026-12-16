@@ -33,7 +33,7 @@ CPU 可运行 · 单机部署 · SQLite 为唯一事实源 · MCP 接入
 
 前置：Docker + Compose v2、一个可用的 Qdrant（准备 API Key）、BGE-M3 模型（约 2.2 GB）、`openssl`。
 
-镜像：`docker pull ckddkk/amr:2.4.0`（daemon、HTTPS 网关与管理控制台共用同一镜像）。
+镜像：`docker pull ckddkk/amr:2.4.1`（daemon、HTTPS 网关与管理控制台共用同一镜像）。
 
 ```bash
 # 1. 从官方源下载模型（只需一次）
@@ -53,6 +53,8 @@ bash oneclick.sh
 # 3. 验证（oneclick 默认部署到 ~/amr-deploy）
 curl --cacert ~/amr-deploy/secrets/tls/root.crt https://127.0.0.1:8443/healthz
 ```
+
+`oneclick.sh` 仅用于首次安装，要求空部署目录。若要管理控制台，首次运行设置 `AMR_WITH_ADMIN=1`。升级时在原部署目录备份数据和配置，更新 Compose 镜像版本并重建服务，保留原凭据。
 
 `oneclick.sh` 会生成 TLS 私有 CA、内部令牌、管理令牌和两个示例 Agent 凭据，启动 daemon + HTTPS MCP 网关，并等待健康检查通过。
 
@@ -85,19 +87,23 @@ bash scripts/quickstart.sh --cpu
 Agent 页面可以新增/禁用/删除 Agent、分配工具、生成或轮换 token；token 只显示一次，之后只显示末四位。运行配置按分组编辑，能立即生效的直接应用，需要重启的会明确提示。
 
 ```bash
-# 1. 初始化管理端密码与访问列表（在仓库根目录执行）
+# 已有部署需包含 compose、config、secrets、data 和 models。以下从仓库根目录执行。
+export PYTHONPATH="$PWD"
+ADMIN_CLI="$PWD/scripts/amr-admin"
+cd ~/amr-deploy
+# 1. 初始化尚未启用的管理端
 mkdir -p admin agents config/runtime && chmod 700 admin agents config/runtime
 printf '%s\n' '替换成至少12位的强密码' > /tmp/amr-admin-password
 chmod 600 /tmp/amr-admin-password
-./scripts/amr-admin web init \
-  --data-dir admin \
+"$ADMIN_CLI" web init \
+  --data-dir "$PWD/admin" \
   --password-file /tmp/amr-admin-password \
   --allow 127.0.0.1/32 \
   --allow 192.0.2.0/24
 
 # 2. 写入 compose 环境（示例：LAN 8444 + 复用网关证书）
-cat > .env <<'EOF'
-AMR_VERSION=2.4.0
+cat >> .env <<'EOF'
+AMR_VERSION=2.4.1
 AMR_ADMIN_HOST_IP=192.0.2.10
 AMR_ADMIN_PORT=8444
 AMR_ADMIN_TLS_ENABLED=1
@@ -188,7 +194,7 @@ Claude Code / Codex / OpenClaw / Hermes / OpenCode / DSH
 
 ## 版本说明
 
-当前发布线为 **2.4.x**，Docker 镜像 `ckddkk/amr:2.4.0`。`2.x` 是接入架构版本（HTTPS MCP、适配器、客户端插件）；历史上 `v5.x` 标签描述的是内部存储/协议版本，两者不是同一条版本线。详见 [版本线说明](https://github.com/DJBoy520/ai-memory-runtime/blob/main/docs/DOC-AMR-08-VERSIONING.md)。
+当前发布线为 **2.4.x**，Docker 镜像 `ckddkk/amr:2.4.1`。`2.x` 是接入架构版本（HTTPS MCP、适配器、客户端插件）；历史上 `v5.x` 标签描述的是内部存储/协议版本，两者不是同一条版本线。详见 [版本线说明](https://github.com/DJBoy520/ai-memory-runtime/blob/main/docs/DOC-AMR-08-VERSIONING.md)。
 
 ## 文档
 

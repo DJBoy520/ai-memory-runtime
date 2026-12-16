@@ -10,7 +10,7 @@ umask 077
 
 # ---------- 参数 ----------
 AMR_DIR="${AMR_DIR:-$HOME/amr-deploy}"
-AMR_VERSION="${AMR_VERSION:-2.4.0}"
+AMR_VERSION="${AMR_VERSION:-2.4.1}"
 AMR_IMAGE="${AMR_IMAGE:-ckddkk/amr}"
 AMR_QDRANT_URL="${AMR_QDRANT_URL:?需要 AMR_QDRANT_URL，例如 http://192.0.2.50:6333}"
 AMR_QDRANT_API_KEY="${AMR_QDRANT_API_KEY:?需要 AMR_QDRANT_API_KEY}"
@@ -34,6 +34,10 @@ command -v openssl >/dev/null || { echo '需要 openssl' >&2; exit 1; }
 }
 
 # ---------- 目录 ----------
+if [ -d "$AMR_DIR" ] && [ -n "$(ls -A "$AMR_DIR")" ]; then
+  echo "部署目录非空，已停止初始化。升级请在原目录更新镜像版本后使用 docker compose up -d，或指定空 AMR_DIR。" >&2
+  exit 1
+fi
 mkdir -p "$AMR_DIR"/{config,config/runtime,secrets/tls,data,tokens,admin,agents}
 chmod 700 "$AMR_DIR/admin" "$AMR_DIR/agents" "$AMR_DIR/config/runtime"
 cd "$AMR_DIR"
@@ -150,7 +154,7 @@ EOF2
 
 # ---------- compose（不用固定 container_name，避免与其他部署冲突） ----------
 cat > docker-compose.yml <<EOF2
-name: amr-$(basename "$AMR_DIR" | tr -c 'a-z0-9' '-')
+name: amr-$(basename "$AMR_DIR" | tr -cd "a-z0-9_-")-$(printf %s "$PWD" | cksum | cut -d" " -f1)
 services:
   amr-daemon:
     image: ${AMR_IMAGE}:${AMR_VERSION}
@@ -242,7 +246,7 @@ services:
       - ./agents:/etc/amr/agents
       - ./admin:/data/amr-admin
     healthcheck:
-      test: ["CMD-SHELL", "if [ \"$$AMR_ADMIN_TLS_ENABLED\" = 1 ]; then curl -kfsS https://127.0.0.1:$$AMR_ADMIN_PORT/healthz; else curl -fsS http://127.0.0.1:$$AMR_ADMIN_PORT/healthz; fi"]
+      test: ["CMD-SHELL", "if [ \"\$\$AMR_ADMIN_TLS_ENABLED\" = 1 ]; then curl -kfsS https://127.0.0.1:\$\$AMR_ADMIN_PORT/healthz; else curl -fsS http://127.0.0.1:\$\$AMR_ADMIN_PORT/healthz; fi"]
       interval: 30s
       timeout: 5s
       retries: 5

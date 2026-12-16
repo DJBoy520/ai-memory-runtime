@@ -265,3 +265,9 @@ AMR 采用 JSON-RPC 2.0 扩展负数码，所有业务错误均携带机器可�
 | `status.metrics` | `cli.py metrics` | 查询内存性能与发件箱指标 | `{"requests_total": N, "errors_total": N, "outbox": {...}}` |
 | `outbox.list_dead_letters` | `cli.py dead-letters` | 查看发件箱死信任务 | `{"dead_letters": [...], "total": N}` |
 | `outbox.replay` | `cli.py replay` | 重放发件箱死信任务 | `{"replayed_count": N, "status": "ok"}` |
+
+### 2.4.1 检索边界
+
+- ai_memory 是客户端逻辑名，映射到当前实例的 qdrant.collections[0]。时间窗两端都包含，按 created_at 筛选。类型通配符 decision/* 要求包含斜线。
+- 全部后端失败返回 -32007 SEARCH_UNAVAILABLE，可以重试。多集合部分失败时保留成功集合结果并返回 partial=true 及 failed_collections。禁止根据失败或部分结果推断记忆不存在。
+- crypto_standards 按标准和分块去重。时间浏览和语义搜索均默认排除 verified=true 且为 obsolete 或 withdrawn 的记录。
