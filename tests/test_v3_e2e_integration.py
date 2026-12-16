@@ -5,13 +5,13 @@ import uuid
 from src.interfaces.mcp.bridge import MCPBridge
 
 pytestmark = pytest.mark.skipif(
-    not os.environ.get("AMR_TEST_LIVE_DAEMON"),
+    os.environ.get("AMR_TEST_LIVE_DAEMON") != "1" or not os.environ.get("AMR_TEST_DAEMON_SOCKET"),
     reason="requires live AMR daemon; set AMR_TEST_LIVE_DAEMON=1 with AMR_TEST_DAEMON_SOCKET",
 )
 
 @pytest.mark.asyncio
 async def test_mcp_bridge_e2e_flow():
-    bridge = MCPBridge(source_agent="hermes")
+    bridge = MCPBridge(source_agent="hermes", socket_path=os.environ["AMR_TEST_DAEMON_SOCKET"])
     
     # 1. Initialize
     init_res = await bridge.handle_request({
@@ -61,21 +61,26 @@ async def test_mcp_bridge_e2e_flow():
     assert created_obj["status"] == "ACTIVE"
 
     # 4. Search memory (default ACTIVE only)
-    search_call = await bridge.handle_request({
-        "jsonrpc": "2.0",
-        "id": 4,
-        "method": "tools/call",
-        "params": {
-            "name": "memory_search",
-            "arguments": {
-                "query": f"零知识证明访问控制 {mem_tag}",
-                "project_id": "aep-iam",
-                "limit": 3
+    # Only the semantic index is asynchronous. Poll until our own write appears.
+    for _ in range(50):
+        search_call = await bridge.handle_request({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "memory_search",
+                "arguments": {
+                    "query": f"零知识证明访问控制 {mem_tag}",
+                    "project_id": "aep-iam",
+                    "limit": 3
+                }
             }
-        }
-    })
-    assert not search_call["result"]["isError"]
-    search_res = json.loads(search_call["result"]["content"][0]["text"])
+        })
+        assert not search_call["result"]["isError"]
+        search_res = json.loads(search_call["result"]["content"][0]["text"])
+        if any(m["memory_id"] == memory_id for m in search_res["results"]):
+            break
+        await asyncio.sleep(0.2)
     assert search_res["total"] >= 1
     found = any(m["memory_id"] == memory_id for m in search_res["results"])
     assert found

@@ -232,7 +232,18 @@ async def search(service, query, names, filters, limit, threshold, sort_by):
             logger.error("Read failed for %s (%s)", name, type(rows).__name__)
             failed.append(name)
             continue
+        # 2.4 retains index-only legacy records, but a committed deletion,
+        # edit or status change always takes precedence over its projection.
+        current = {}
+        if name != STANDARDS and rows:
+            current = await asyncio.to_thread(
+                service.session_store.read_search_candidates, name, [r["memory_id"] for r in rows]
+            )
         for item in rows:
+            row = current.get(item["memory_id"])
+            if row and (not filters.matches(row, name) or item["version"] != row["version"]
+                        or item["content"] != row["content"]):
+                continue
             (exact if item["matched_by"] == "exact_id" else ranked).append(item)
     if len(failed) == len(names):
         raise RpcSearchUnavailable("Search backend unavailable", data={"failed_collections": failed})

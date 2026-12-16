@@ -111,3 +111,12 @@ def test_custom_primary_maps_logical_collection(service):
             assert search(custom, "example", collection_name=name)["total"] == 0
     finally:
         custom.close()
+
+
+def test_delete_visible_before_projection(service):
+    mid = "mem_20261216_000001"
+    with service.session_store.locked_write_transaction() as conn:
+        conn.execute("UPDATE memories SET status='DELETED' WHERE memory_id=?", (mid,))
+    for query, filters in [(mid, {}), ("synthetic", {}), ("", {"time_from": 1})]:
+        hits = search(service, query, **filters)["results"]
+        assert mid not in {item["memory_id"] for item in hits}

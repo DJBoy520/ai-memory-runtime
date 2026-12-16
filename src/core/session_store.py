@@ -2929,6 +2929,17 @@ class SessionStore:
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
 
+    def read_search_candidates(self, collection, ids):
+        """Batch check projected records against committed memory state."""
+        wanted = list(dict.fromkeys(ids))
+        if not wanted:
+            return {}
+        marks = ",".join("?" for _ in wanted)
+        sql = f"SELECT * FROM memories WHERE collection_name=? AND memory_id IN ({marks})"
+        with self._lock:
+            rows = self._get_connection().execute(sql, [collection, *wanted]).fetchall()
+        return {row["memory_id"]: dict(row) for row in rows}
+
     def get_memory_projection_snapshot(self, memory_id: str) -> Optional[Dict[str, Any]]:
         """单条 SELECT 查询记忆完整状态，返回构造 11 字段投影 payload 所需的全部列"""
         with self._lock:
