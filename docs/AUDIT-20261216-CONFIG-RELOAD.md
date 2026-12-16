@@ -1,5 +1,7 @@
 # 独立审计：AMR 2.4 配置热加载
 
+> 后续补充：GLM-5.3-Flash 跨厂商审计见 [AUDIT-20261216-CONFIG-RELOAD-GLM](AUDIT-20261216-CONFIG-RELOAD-GLM.md)。
+
 - 日期：2026-12-16
 - 审计者：Codex `deepseek-v4-pro`，provider `sub2api_deepseek`（同厂商、不同路由）
 - 方式：只读代码审计，不修改文件、不运行写命令
@@ -40,4 +42,4 @@
 
 ## 边界
 
-这是同厂商不同 provider 的第二意见，不是官方 DeepSeek 审计，也不能替代跨厂商/安全审计。Claude Code 的 Gemini 路由返回 `unrecognized_model`，Codex `gpt-6.1-terra` 返回 ChatGPT 账号不支持；下一会话如需要真正跨厂商审计，应提供可用的第二 provider endpoint/key。
+这是同厂商不同 provider 的第二意见，不是官方 DeepSeek 审计，也不能替代跨厂商/安全审计。Claude Code 的 Gemini 路由返回 `unrecognized_model`，Codex `gpt-6.1-terra` 返回 ChatGPT 账号不支持；后续已通过 agents-anywhere 的 GLM-5.3-Flash 补做跨厂商审计（见上方链接）。
