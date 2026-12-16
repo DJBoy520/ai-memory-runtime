@@ -8,7 +8,6 @@ import {
   Alert,
   Button,
   Card,
-  Collapse,
   Descriptions,
   Empty,
   Skeleton,
@@ -19,15 +18,16 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api, getErrorMessage } from '../../api';
 import ConfirmAction from '../../components/ConfirmAction';
-import JsonBlock from '../../components/JsonBlock';
 import { ModelStateTag, modelIsLoaded } from '../../components/StatusTag';
 import type { CollectionInfo, SystemInfo } from '../../types';
 
 type ModelAction = 'load' | 'unload';
 
 export default function SystemPanel() {
+  const navigate = useNavigate();
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [systemLoading, setSystemLoading] = useState(true);
   const [systemError, setSystemError] = useState<string | null>(null);
@@ -195,21 +195,34 @@ export default function SystemPanel() {
 
       <Card
         className="panel-card"
-        title="Agent 访问与集合"
+        title="兼容 Agent 白名单与集合"
         extra={
-          <Button
-            size="small"
-            icon={<CloudServerOutlined />}
-            loading={systemLoading || collectionsLoading}
-            onClick={() => {
-              void loadSystem();
-              void loadCollections();
-            }}
-          >
-            刷新
-          </Button>
+          <Space wrap>
+            <Button size="small" onClick={() => navigate('/agents')}>
+              Agent 访问
+            </Button>
+            <Button
+              size="small"
+              icon={<CloudServerOutlined />}
+              loading={systemLoading || collectionsLoading}
+              onClick={() => {
+                void loadSystem();
+                void loadCollections();
+              }}
+            >
+              刷新
+            </Button>
+          </Space>
         }
       >
+        <Alert
+          type="info"
+          showIcon
+          className="settings-alert"
+          message="日常 Agent 准入请使用 Agent 访问页面"
+          description="这里的 allowed_agents / denied_agents 来自 daemon config.yaml，仅在 Agent 注册表缺失时作为兼容兜底。"
+        />
+
         {system ? (
           <div className="agent-lists">
             <div>
@@ -272,20 +285,6 @@ export default function SystemPanel() {
           }}
         />
       </Card>
-
-      {system?.config ? (
-        <Card className="panel-card" title="脱敏配置">
-          <Collapse
-            items={[
-              {
-                key: 'config',
-                label: '查看只读配置（已脱敏）',
-                children: <JsonBlock value={system.config} maxHeight={420} />,
-              },
-            ]}
-          />
-        </Card>
-      ) : null}
 
       <ConfirmAction
         open={modelAction !== null}

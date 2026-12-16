@@ -4,6 +4,7 @@ import os
 import stat
 from typing import Any, Dict, Optional, Tuple
 from src.interfaces.ipc.errors import RpcAgentUnauthorized, RpcRegistryUnavailable
+from src.agent_access.registry_store import enabled_agent_ids
 
 
 def authorize_agent(config: Any, params: Optional[Dict[str, Any]] = None) -> Tuple[str, Optional[str]]:
@@ -31,9 +32,23 @@ def authorize_agent(config: Any, params: Optional[Dict[str, Any]] = None) -> Tup
 
     allowed_list = getattr(getattr(config, "server", None), "allowed_agents", [])
     allowed_agents = {str(a).strip().lower() for a in allowed_list}
+    legacy_allowed = set(allowed_agents)
+
+    # 2.4: the managed agent registry is authoritative when present.  It
+    # contains enabled/disabled state and is hot-reloaded by mtime, so a Web or
+    # CLI disable takes effect on the next request without a daemon restart.
+    registry_file = os.environ.get("AMR_AGENT_REGISTRY_FILE")
+    if registry_file:
+        registry_ids = enabled_agent_ids(registry_file)
+        if registry_ids is not None:
+            allowed_agents = set(registry_ids)
+            # `system` is an internal identity, not a client token; preserve it
+            # only if the legacy config explicitly allowed it.
+            if "system" in legacy_allowed:
+                allowed_agents.add("system")
 
     credentials_file = os.environ.get('AMR_AGENT_CREDENTIALS_FILE')
-    if credentials_file:
+    if credentials_file and not (registry_file and enabled_agent_ids(registry_file) is not None):
         try:
             fd = os.open(credentials_file, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
             with os.fdopen(fd, 'r', encoding='utf-8') as f:

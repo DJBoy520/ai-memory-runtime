@@ -1,14 +1,15 @@
 import {
   AuditOutlined,
-  CloudUploadOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   FileSearchOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  RobotOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  SyncOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import {
@@ -41,7 +42,8 @@ const NAV_ITEMS: NavItem[] = [
   { key: '/', path: '/', label: '总览', icon: <DashboardOutlined /> },
   { key: '/memories', path: '/memories', label: '记忆', icon: <DatabaseOutlined /> },
   { key: '/candidates', path: '/candidates', label: '候选审核', icon: <FileSearchOutlined /> },
-  { key: '/outbox', path: '/outbox', label: '投影队列', icon: <CloudUploadOutlined /> },
+  { key: '/outbox', path: '/outbox', label: '记忆同步', icon: <SyncOutlined /> },
+  { key: '/agents', path: '/agents', label: 'Agent 访问', icon: <RobotOutlined /> },
   { key: '/sessions', path: '/sessions', label: '会话', icon: <TeamOutlined /> },
   { key: '/audit', path: '/audit', label: '审计', icon: <AuditOutlined /> },
   { key: '/settings', path: '/settings', label: '设置', icon: <SettingOutlined /> },
@@ -78,6 +80,7 @@ function Navigation({ collapsed, selectedKey, onNavigate }: NavigationProps) {
       <Menu
         className="app-menu"
         mode="inline"
+        theme="dark"
         selectedKeys={[selectedKey]}
         items={NAV_ITEMS.map((item) => ({
           key: item.key,
@@ -92,7 +95,7 @@ function Navigation({ collapsed, selectedKey, onNavigate }: NavigationProps) {
       {!collapsed ? (
         <div className="nav-footnote">
           <SafetyCertificateOutlined />
-          <span>管理与审计 · 单写者架构</span>
+          <span>Agent 准入 · 记忆同步 · 审计追溯</span>
         </div>
       ) : null}
     </div>
@@ -145,7 +148,7 @@ export default function AppLayout() {
       {!isMobile ? (
         <Sider
           className="app-sider"
-          theme="light"
+          theme="dark"
           width={240}
           collapsedWidth={76}
           collapsed={collapsed}

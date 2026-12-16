@@ -68,6 +68,15 @@ class FakeAdminRPC:
             return self.results[method]
         return self._default(method, params)
 
+    def record_audit(self, **params: Any) -> Any:
+        return self._record("record_audit", params)
+
+    def get_config(self) -> Any:
+        return self._record("get_config", {})
+
+    def update_config(self, **params: Any) -> Any:
+        return self._record("update_config", params)
+
     @staticmethod
     def _default(method: str, params: dict[str, Any]) -> Any:
         if method == "overview":
@@ -256,6 +265,22 @@ class FakeAdminRPC:
             return {"status": "loaded", "state": "ready"}
         if method == "unload":
             return {"status": "unloaded", "state": "idle"}
+        if method == "record_audit":
+            return {"status": "ok"}
+        if method == "get_config":
+            return {
+                "version": 1,
+                "overrides_path": "/tmp/overrides.json",
+                "fields": [
+                    {"key": "model.device", "section": "模型", "label": "运行设备", "type": "select",
+                     "options": ["cpu", "cuda"], "apply": "restart", "value": "cpu", "source": "config", "editable": True},
+                    {"key": "search.default_score_threshold", "section": "检索", "label": "默认分数阈值",
+                     "type": "float", "apply": "live", "value": 0.5, "source": "config", "editable": True},
+                ],
+                "sections": ["模型", "检索"],
+            }
+        if method == "update_config":
+            return {"updated": sorted(params.get("updates", {})), "restart_required": [], "config": {"fields": []}}
         raise AssertionError(f"unexpected fake RPC method: {method}")
 
     # Every typed helper below accepts the keyword arguments used by the app.

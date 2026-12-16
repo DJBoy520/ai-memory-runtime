@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.4.0 — 2026-12-16
+
+### Added
+
+- **Agent 注册表**：Web 与 CLI 都能新增/编辑/启用/禁用/删除 Agent，分配工具，生成或轮换 token；注册表只保存 SHA-256 token 摘要与末四位提示，不保存明文 token。
+- **动态生效**：网关与 daemon 按 mtime 热加载注册表；禁用/轮换在亚秒级生效，无需重启。
+- **结构化配置**：管理端按分组展示模型/服务/存储/Qdrant/检索/外部提炼字段；可编辑字段通过独立 overrides 文件持久化，区分“立即生效”和“重启 daemon 生效”。
+- **凭据编辑**：Agent token、Qdrant API Key、外部模型 API Key 均脱敏展示；新值可保存，已保存值不回显。
+- **CLI 对等**：`amr-admin agents ...` 与 `amr-admin config get/set ...`。
+- **同步队列改名**：投影队列/死信改为“记忆同步/同步失败”，并在界面解释 SQLite→Qdrant 的异步同步。
+- **新版视觉**：深色侧边栏、结构化卡片、柔和状态色与响应式布局。
+
+### Changed
+
+- 旧 `credentials.json` 首次启动自动迁移为哈希注册表；原文件保留作为回滚/兼容回退。
+- `allowed_agents` 降级为兼容字段，实际准入以注册表为准。
+- 配置变更不再直接编辑 `config.yaml`，统一写入 `config/runtime/overrides.json`。
+
 ## 2.3.0 — 2026-12-16
 
 ### Added

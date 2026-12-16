@@ -590,3 +590,22 @@ def test_token_value_is_not_exposed_in_config(tmp_path):
 
     rendered = repr(loaded) + str(loaded)
     assert TOKEN not in rendered
+
+
+def test_registry_file_is_hot_reload_authenticator(tmp_path):
+    from src.agent_access import registry_store
+
+    registry = tmp_path / "registry.json"
+    _, token = registry_store.create_agent("dynamic", ["memory_search"], path=registry)
+    creds = _credentials_file(tmp_path)
+    cert_file, key_file = _tls_files(tmp_path)
+    config = _build_config(tmp_path, creds, cert_file, key_file)
+    config["registry_file"] = str(registry)
+    path = _write_config(tmp_path, config)
+    loaded = load_config(path)
+    identity = loaded.authenticator.authenticate(token)
+    assert identity is not None and identity.agent_id == "dynamic"
+    registry_store.set_enabled("dynamic", False, path=registry)
+    # Force a fresh authenticator: the object caches mtime for 0.5s.
+    loaded2 = load_config(path)
+    assert loaded2.authenticator.authenticate(token) is None

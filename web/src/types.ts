@@ -332,3 +332,112 @@ export interface AccessUpdateResult extends JsonRecord {
   deny_cidrs?: string[];
   trusted_proxies?: string[];
 }
+
+// ---------------------------------------------------------------------------
+// 2.4.0: agent access registry
+// ---------------------------------------------------------------------------
+
+export interface AgentRecord {
+  agent_id: string;
+  display_name: string;
+  enabled: boolean;
+  tools: string[];
+  tool_count: number;
+  token_configured: boolean;
+  /** Last four characters only; the full token is never returned. */
+  token_hint: string;
+  created_at?: number;
+  updated_at?: number;
+  raw: JsonRecord;
+}
+
+export interface AgentTemplate {
+  key: string;
+  label: string;
+  tools: string[];
+}
+
+export interface AgentsPayload {
+  agents: AgentRecord[];
+  templates: AgentTemplate[];
+  toolCatalog: string[];
+}
+
+export interface AgentCreatePayload {
+  agent_id: string;
+  display_name?: string;
+  tools: string[];
+  enabled: boolean;
+  token?: string;
+}
+
+export interface AgentUpdatePayload {
+  display_name?: string;
+  tools?: string[];
+  enabled?: boolean;
+  /** Optional replacement token; omitted/empty means keep the current one. */
+  token?: string;
+}
+
+export interface AgentMutationResult {
+  agent: AgentRecord;
+  /** Returned only by create/rotate; displayed once and never persisted. */
+  token?: string;
+}
+
+export interface AgentImportResult {
+  created?: number;
+  total?: number;
+}
+
+// ---------------------------------------------------------------------------
+// 2.4.0: structured runtime configuration
+// ---------------------------------------------------------------------------
+
+export type ConfigFieldType =
+  | 'readonly'
+  | 'select'
+  | 'bool'
+  | 'int'
+  | 'float'
+  | 'list'
+  | 'string'
+  | 'secret';
+
+export type ConfigApplyMode = 'live' | 'restart';
+
+export interface ConfigField {
+  key: string;
+  section: string;
+  label: string;
+  type: ConfigFieldType;
+  options: string[];
+  min?: number;
+  max?: number;
+  nullable: boolean;
+  apply?: ConfigApplyMode;
+  risk: boolean;
+  help?: string;
+  value: unknown;
+  configured?: boolean;
+  source: 'config' | 'override';
+  editable: boolean;
+  raw: JsonRecord;
+}
+
+export interface RuntimeConfig {
+  version?: number;
+  overridesPath?: string;
+  fields: ConfigField[];
+  sections: string[];
+  generatedAt?: number;
+  raw: JsonRecord;
+}
+
+export interface ConfigUpdateResult {
+  updated: string[];
+  restartRequired: string[];
+  /** Present in the 2.4.0 daemon response; used to refresh controls at once. */
+  config?: RuntimeConfig;
+  raw: JsonRecord;
+}

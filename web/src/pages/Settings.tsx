@@ -4,6 +4,7 @@ import {
   LockOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
+  SlidersOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -18,6 +19,7 @@ import { api, getErrorMessage } from '../api';
 import PageHeader from '../components/PageHeader';
 import type { AdminSettings } from '../types';
 import AccessPanel from './settings/AccessPanel';
+import ConfigPanel from './settings/ConfigPanel';
 import PasswordPanel from './settings/PasswordPanel';
 import SystemPanel from './settings/SystemPanel';
 import TlsPanel from './settings/TlsPanel';
@@ -133,6 +135,15 @@ export default function Settings() {
                   </span>
                 ),
                 children: <PasswordPanel />,
+              },
+              {
+                key: 'config',
+                label: (
+                  <span>
+                    <SlidersOutlined /> 系统配置
+                  </span>
+                ),
+                children: <ConfigPanel />,
               },
               {
                 key: 'system',

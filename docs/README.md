@@ -15,7 +15,7 @@ AI Memory Runtime (AMR) 设计说明与参考文档。
 | [DOC-AMR-05](DOC-AMR-05-TST.md) | **测试验证基线 (TST)** | 测试策略、核心用例与运行方法 |
 | [DOC-AMR-06](DOC-AMR-06-MULTI-AGENT-INTEGRATION.md) | **客户端接入指南** | Hermes、OpenClaw 等客户端配置方法 |
 | [OPERATIONS](OPERATIONS.md) | **部署与运维手册** | 本机安装、配置、管理 CLI、备份恢复、故障排查、多实例边界 |
-| [ADMIN-CONSOLE](ADMIN-CONSOLE.md) | **管理控制台** | 2.3.0 管理端架构、认证、TLS、IP 白/黑名单、HTTP API 与 CLI |
+| [ADMIN-CONSOLE](ADMIN-CONSOLE.md) | **管理控制台** | 2.4.0 管理端架构、认证、TLS、IP 白/黑名单、HTTP API 与 CLI |
 
 ---
 

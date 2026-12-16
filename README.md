@@ -33,7 +33,7 @@ CPU 可运行 · 单机部署 · SQLite 为唯一事实源 · MCP 接入
 
 前置：Docker + Compose v2、一个可用的 Qdrant（准备 API Key）、BGE-M3 模型（约 2.2 GB）、`openssl`。
 
-镜像：`docker pull ckddkk/amr:2.3.0`（daemon、HTTPS 网关与管理控制台共用同一镜像）。
+镜像：`docker pull ckddkk/amr:2.4.0`（daemon、HTTPS 网关与管理控制台共用同一镜像）。
 
 ```bash
 # 1. 从官方源下载模型（只需一次）
@@ -80,11 +80,13 @@ bash scripts/quickstart.sh --cpu
 
 ## 管理控制台（可选）
 
-2.3 起自带 `amr-admin` sidecar：浏览器里查看健康状态、检索/编辑记忆、审核候选、重放死信、查看会话和审计，并配置 TLS 证书与 IP 白/黑名单。它不是 Agent 的入口，Agent 仍走 MCP；daemon 继续零 TCP、单写者。
+2.4 起自带 `amr-admin` sidecar：浏览器里查看健康状态、检索/编辑记忆、审核候选、查看同步失败、管理 Agent 访问、编辑运行配置，并配置 TLS 证书与 IP 白/黑名单。它不是 Agent 的入口，Agent 仍走 MCP；daemon 继续零 TCP、单写者。
+
+Agent 页面可以新增/禁用/删除 Agent、分配工具、生成或轮换 token；token 只显示一次，之后只显示末四位。运行配置按分组编辑，能立即生效的直接应用，需要重启的会明确提示。
 
 ```bash
 # 1. 初始化管理端密码与访问列表（在仓库根目录执行）
-mkdir -p admin && chmod 700 admin
+mkdir -p admin agents config/runtime && chmod 700 admin agents config/runtime
 printf '%s\n' '替换成至少12位的强密码' > /tmp/amr-admin-password
 chmod 600 /tmp/amr-admin-password
 ./scripts/amr-admin web init \
@@ -95,7 +97,7 @@ chmod 600 /tmp/amr-admin-password
 
 # 2. 写入 compose 环境（示例：LAN 8444 + 复用网关证书）
 cat > .env <<'EOF'
-AMR_VERSION=2.3.0
+AMR_VERSION=2.4.0
 AMR_ADMIN_HOST_IP=192.0.2.10
 AMR_ADMIN_PORT=8444
 AMR_ADMIN_TLS_ENABLED=1
@@ -186,7 +188,7 @@ Claude Code / Codex / OpenClaw / Hermes / OpenCode / DSH
 
 ## 版本说明
 
-当前发布线为 **2.3.x**，Docker 镜像 `ckddkk/amr:2.3.0`。`2.x` 是接入架构版本（HTTPS MCP、适配器、客户端插件）；历史上 `v5.x` 标签描述的是内部存储/协议版本，两者不是同一条版本线。详见 [版本线说明](https://github.com/DJBoy520/ai-memory-runtime/blob/main/docs/DOC-AMR-08-VERSIONING.md)。
+当前发布线为 **2.4.x**，Docker 镜像 `ckddkk/amr:2.4.0`。`2.x` 是接入架构版本（HTTPS MCP、适配器、客户端插件）；历史上 `v5.x` 标签描述的是内部存储/协议版本，两者不是同一条版本线。详见 [版本线说明](https://github.com/DJBoy520/ai-memory-runtime/blob/main/docs/DOC-AMR-08-VERSIONING.md)。
 
 ## 文档
 

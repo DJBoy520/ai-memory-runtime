@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .remote_auth import MIN_TOKEN_LENGTH, TokenAuthenticator
+from src.agent_access.registry_auth import RegistryTokenAuthenticator
 
 __all__ = ["TokenAuthenticator", "RemoteServiceConfig", "load_config"]
 
@@ -272,7 +273,17 @@ def load_config(path: Any) -> RemoteServiceConfig:
                 "credentials file contains a token shorter than "
                 f"{MIN_TOKEN_LENGTH} characters"
             )
-    authenticator = TokenAuthenticator(raw_credentials)
+    legacy_authenticator = TokenAuthenticator(raw_credentials)
+    registry_file = data.get("registry_file") or os.environ.get("AMR_AGENT_REGISTRY_FILE")
+    if registry_file:
+        registry_path = _as_file_path(registry_file, "registry_file")
+        # The registry is authoritative when it exists.  The credentials file
+        # remains a fallback for the first boot / migration window only.
+        if os.path.exists(registry_path):
+            _ensure_readable_regular_file(registry_path, "registry_file")
+        authenticator = RegistryTokenAuthenticator(registry_path, fallback=legacy_authenticator)
+    else:
+        authenticator = legacy_authenticator
 
     allowed_hosts_raw = data["allowed_hosts"]
     if not isinstance(allowed_hosts_raw, list) or not allowed_hosts_raw:

@@ -18,6 +18,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Memories = lazy(() => import('./pages/Memories'));
 const Candidates = lazy(() => import('./pages/Candidates'));
 const Outbox = lazy(() => import('./pages/Outbox'));
+const Agents = lazy(() => import('./pages/Agents'));
 const Sessions = lazy(() => import('./pages/Sessions'));
 const Audit = lazy(() => import('./pages/Audit'));
 const Settings = lazy(() => import('./pages/Settings'));
@@ -69,26 +70,63 @@ export default function App() {
         token: {
           colorPrimary: '#2563eb',
           colorLink: '#2563eb',
-          colorBgLayout: '#f4f6fa',
-          borderRadius: 8,
+          colorInfo: '#0d9488',
+          colorSuccess: '#16a34a',
+          colorWarning: '#d97706',
+          colorError: '#dc2626',
+          colorText: '#0f172a',
+          colorTextSecondary: '#64748b',
+          colorTextTertiary: '#94a3b8',
+          colorBgLayout: '#f6f7fb',
+          colorBgContainer: '#ffffff',
+          colorBorder: '#e2e8f0',
+          colorBorderSecondary: '#eef2f7',
+          borderRadius: 10,
+          borderRadiusLG: 12,
+          controlHeight: 36,
           fontFamily:
             '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif',
         },
         components: {
           Layout: {
             headerBg: '#ffffff',
-            siderBg: '#ffffff',
-            bodyBg: '#f4f6fa',
+            siderBg: '#0b1220',
+            bodyBg: '#f6f7fb',
             footerBg: 'transparent',
           },
           Menu: {
             itemBorderRadius: 9,
             itemHeight: 42,
-            itemSelectedBg: '#eff6ff',
-            itemSelectedColor: '#1d4ed8',
+            itemBg: 'transparent',
+            itemColor: '#cbd5e1',
+            itemSelectedBg: '#2563eb',
+            itemSelectedColor: '#ffffff',
+            itemHoverBg: 'rgba(148, 163, 184, 0.12)',
+            itemHoverColor: '#ffffff',
+            darkItemBg: 'transparent',
+            darkItemColor: '#cbd5e1',
+            darkItemSelectedBg: '#2563eb',
+            darkItemSelectedColor: '#ffffff',
+            darkItemHoverBg: 'rgba(148, 163, 184, 0.12)',
+            darkItemHoverColor: '#ffffff',
+            darkSubMenuItemBg: 'transparent',
           },
           Table: {
             headerBg: '#f8fafc',
+            headerColor: '#475569',
+            rowHoverBg: '#f8fafc',
+            borderColor: '#eef2f7',
+          },
+          Tabs: {
+            itemSelectedColor: '#2563eb',
+            inkBarColor: '#2563eb',
+          },
+          Card: {
+            headerFontSize: 15,
+          },
+          Tag: {
+            defaultBg: '#f1f5f9',
+            defaultColor: '#475569',
           },
         },
       }}
@@ -111,6 +149,7 @@ export default function App() {
                   <Route path="memories" element={<Memories />} />
                   <Route path="candidates" element={<Candidates />} />
                   <Route path="outbox" element={<Outbox />} />
+                  <Route path="agents" element={<Agents />} />
                   <Route path="sessions" element={<Sessions />} />
                   <Route path="audit" element={<Audit />} />
                   <Route path="settings" element={<Settings />} />

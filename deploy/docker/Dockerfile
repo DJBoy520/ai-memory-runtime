@@ -1,6 +1,6 @@
 # AI Memory Runtime (AMR) 容器镜像
 # 构建（仓库根目录执行）：
-#   docker build -f deploy/docker/Dockerfile -t ckddkk/amr:2.3.0 .
+#   docker build -f deploy/docker/Dockerfile -t ckddkk/amr:2.4.0 .
 #
 # 设计要点：
 #   * 不内置 Qdrant（生产使用外部 Qdrant 服务器，由 config.yaml 指向）；
@@ -69,7 +69,7 @@ VOLUME ["/run/amr", "/data/amr", "/data/amr-admin"]
 # daemon 默认进程；compose 的 gateway/admin 用独立 command 覆盖
 CMD ["python", "src/main.py"]
 
-ARG AMR_VERSION=2.3.0
+ARG AMR_VERSION=2.4.0
 ARG AMR_REVISION=unknown
 ARG AMR_SOURCE=https://github.com/DJBoy520/ai-memory-runtime
 LABEL org.opencontainers.image.title="ai-memory-runtime" \

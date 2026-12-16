@@ -1,6 +1,6 @@
 # DOC-AMR-10 — Docker 打包与 Unraid 部署、生产切换 Runbook
 
-状态：2.3.0 起包含管理控制台；2.1.0 起容器化发布。上游架构见 DOC-AMR-09（客户端接入矩阵）、docs/AGENT-ACCESS-OPERATIONS.md（身份/激活）。
+状态：2.4.0 起包含管理控制台；2.1.0 起容器化发布。上游架构见 DOC-AMR-09（客户端接入矩阵）、docs/AGENT-ACCESS-OPERATIONS.md（身份/激活）。
 本文档为公开仓库文件，统一使用占位符：Qdrant/宿主 = `192.0.2.50`、Unraid 网关域名 = `amr-unraid.example.net`；部署时以本地配置/环境变量注入真值。
 
 ## 1. 镜像设计约束
@@ -17,7 +17,7 @@
 ```bash
 docker build -f deploy/docker/Dockerfile \
   --build-arg AMR_REVISION=$(git rev-parse --short HEAD) \
-  -t ckddkk/amr:2.3.0 -t ckddkk/amr:2.3 -t ckddkk/amr:latest .
+  -t ckddkk/amr:2.4.0 -t ckddkk/amr:2.4 -t ckddkk/amr:latest .
 ```
 
 ## 1.5 一键部署（推荐路径）
@@ -89,7 +89,7 @@ mkdir -p admin && chmod 700 admin && chown 1000:1000 admin
 在部署目录 `.env` 中设置：
 
 ```bash
-AMR_VERSION=2.3.0
+AMR_VERSION=2.4.0
 AMR_ADMIN_HOST_IP=192.0.2.10
 AMR_ADMIN_PORT=8444
 AMR_ADMIN_TLS_ENABLED=1
@@ -114,6 +114,8 @@ secrets/                ← 见 deploy/docker/examples/secrets.README.md
 data/                   ← SQLite SSOT（sessions.db）
 models/bge-m3/          ← **不随镜像/项目分发，部署者自行从官方源下载**（见下）
 admin/                  ← 管理控制台 admin.json（0700，1000:1000）
+agents/                 ← 2.4.0 Agent 注册表（0700，1000:1000，仅 token 哈希）
+config/runtime/         ← 2.4.0 配置 overrides（0700，1000:1000）
 ```
 
 **模型获取（BAAI/bge-m3，官方源自行下载，约 2.2GB）：**
@@ -189,6 +191,6 @@ SQLite 是 SSOT 账本：若第一批就直连生产数据，两台 daemon 各�
 ## 6. push 前复核清单
 - [ ] `git grep -nE '192\.168\.|djper|/home/dj' -- deploy docs scripts` 零命中
 - [ ] 镜像内 `find /app` 无 token/key/credentials 文件；`docker history` 无敏感 build-arg
-- [ ] `docker run --rm ckddkk/amr:2.3.0 python -c "import src.main"` 可导入
+- [ ] `docker run --rm ckddkk/amr:2.4.0 python -c "import src.main"` 可导入
 - [ ] compose 起停冒烟通过（写+搜同 memory_id）
 - [ ] 全量 pytest 绿

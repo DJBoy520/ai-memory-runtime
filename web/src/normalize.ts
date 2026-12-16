@@ -10,11 +10,19 @@
 import type {
   AccessSettings,
   AdminSettings,
+  AgentMutationResult,
+  AgentRecord,
+  AgentsPayload,
+  AgentTemplate,
   AuditEntry,
   Candidate,
   CandidatePage,
   CertInfo,
   CollectionInfo,
+  ConfigApplyMode,
+  ConfigField,
+  ConfigFieldType,
+  ConfigUpdateResult,
   DeadLetter,
   EvidenceMessage,
   HealthInfo,
@@ -27,6 +35,7 @@ import type {
   Overview,
   Paged,
   ProjectSummary,
+  RuntimeConfig,
   SessionCheckpoint,
   SessionDetail,
   SessionMessage,
@@ -48,6 +57,7 @@ import {
   pickValue,
   toEpochMs,
   toStringList,
+  uniqueTrimmed,
 } from './utils';
 
 function recordOf(value: unknown): JsonRecord {
@@ -383,7 +393,7 @@ export function normalizeCandidates(raw: unknown): CandidatePage {
 export function normalizeDeadLetter(raw: unknown): DeadLetter {
   const root = recordOf(raw);
   const id = asNumber(root.id);
-  if (id === undefined) throw new Error('死信记录缺少任务 ID');
+  if (id === undefined) throw new Error('同步失败记录缺少任务 ID');
   return {
     id,
     target_collection: pickString(root, 'target_collection', 'collections'),
@@ -599,6 +609,175 @@ export function normalizeCert(raw: unknown): CertInfo {
     isExpired: explicitExpired ?? (computedDays !== undefined ? computedDays < 0 : undefined),
     daysRemaining: asNumber(nested.days_remaining) ?? computedDays,
     raw: root,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Agent access (2.4.0)
+// ---------------------------------------------------------------------------
+
+export function normalizeAgent(raw: unknown): AgentRecord {
+  const root = recordOf(raw);
+  const agentId = pickString(root, 'agent_id', 'id') ?? '';
+  const tools = toStringList(root.tools);
+  return {
+    agent_id: agentId,
+    display_name: pickString(root, 'display_name') ?? agentId,
+    enabled: pickBoolean(root, 'enabled') ?? false,
+    tools,
+    tool_count: asNumber(root.tool_count) ?? tools.length,
+    token_configured: pickBoolean(root, 'token_configured') ?? false,
+    token_hint: pickString(root, 'token_hint') ?? '',
+    created_at: asNumber(root.created_at),
+    updated_at: asNumber(root.updated_at),
+    raw: root,
+  };
+}
+
+function normalizeAgentTemplate(raw: unknown): AgentTemplate | null {
+  const root = recordOf(raw);
+  const key = pickString(root, 'key');
+  if (!key) return null;
+  return {
+    key,
+    label: pickString(root, 'label') ?? key,
+    tools: toStringList(root.tools),
+  };
+}
+
+export function normalizeAgentsPayload(raw: unknown): AgentsPayload {
+  const root = recordOf(raw);
+  const agents = (Array.isArray(root.agents) ? root.agents : [])
+    .filter(isRecord)
+    .map(normalizeAgent)
+    .filter((agent) => Boolean(agent.agent_id));
+  const templates = (Array.isArray(root.templates) ? root.templates : [])
+    .map(normalizeAgentTemplate)
+    .filter((template): template is AgentTemplate => template !== null);
+  const declaredCatalog = toStringList(root.tool_catalog);
+  // Some 2.4.0 gateways omit the catalog; templates/agents are still a
+  // truthful source for the picker, so derive the union rather than inventing
+  // tool names.
+  const toolCatalog = uniqueTrimmed([
+    ...declaredCatalog,
+    ...templates.flatMap((template) => template.tools),
+    ...agents.flatMap((agent) => agent.tools),
+  ]);
+  return { agents, templates, toolCatalog };
+}
+
+export function normalizeAgentMutationResult(raw: unknown): AgentMutationResult {
+  const root = recordOf(raw);
+  if (!isRecord(root.agent)) throw new Error('Agent 接口响应缺少 agent 字段');
+  const agent = normalizeAgent(root.agent);
+  if (!agent.agent_id) throw new Error('Agent 接口响应缺少 agent_id');
+  return { agent, token: pickString(root, 'token') };
+}
+
+// ---------------------------------------------------------------------------
+// Structured runtime configuration (2.4.0)
+// ---------------------------------------------------------------------------
+
+const CONFIG_FIELD_TYPES: ReadonlySet<ConfigFieldType> = new Set([
+  'readonly',
+  'select',
+  'bool',
+  'int',
+  'float',
+  'list',
+  'string',
+  'secret',
+]);
+
+function normalizeConfigType(raw: string | undefined): ConfigFieldType {
+  return raw && CONFIG_FIELD_TYPES.has(raw as ConfigFieldType)
+    ? (raw as ConfigFieldType)
+    : 'readonly';
+}
+
+function normalizeApplyMode(raw: string | undefined): ConfigApplyMode | undefined {
+  if (raw === 'live' || raw === 'restart') return raw;
+  return undefined;
+}
+
+export function normalizeConfigField(raw: unknown): ConfigField {
+  const root = recordOf(raw);
+  const key = pickString(root, 'key') ?? '';
+  const type = normalizeConfigType(pickString(root, 'type'));
+  const section = pickString(root, 'section') ?? '其他';
+  return {
+    key,
+    section,
+    label: pickString(root, 'label') ?? key,
+    type,
+    options: toStringList(root.options),
+    min: asNumber(root.min),
+    max: asNumber(root.max),
+    nullable: pickBoolean(root, 'nullable') ?? false,
+    apply: normalizeApplyMode(pickString(root, 'apply')),
+    risk: pickBoolean(root, 'risk', 'risky') ?? false,
+    help: pickString(root, 'help'),
+    value: root.value,
+    configured: pickBoolean(root, 'configured'),
+    source: pickString(root, 'source') === 'override' ? 'override' : 'config',
+    editable: pickBoolean(root, 'editable') ?? type !== 'readonly',
+    raw: root,
+  };
+}
+
+export function normalizeRuntimeConfig(raw: unknown): RuntimeConfig {
+  const root = recordOf(raw);
+  if (!Array.isArray(root.fields)) {
+    throw new Error('配置接口返回格式无法识别（缺少 fields）');
+  }
+  const fields = root.fields
+    .filter(isRecord)
+    .map(normalizeConfigField)
+    .filter((field) => Boolean(field.key));
+  const declaredSections = toStringList(root.sections);
+  const seen = new Set<string>();
+  const sections: string[] = [];
+  for (const section of [...declaredSections, ...fields.map((field) => field.section)]) {
+    if (!section || seen.has(section)) continue;
+    seen.add(section);
+    sections.push(section);
+  }
+  return {
+    version: asNumber(root.version),
+    overridesPath: pickString(root, 'overrides_path'),
+    fields,
+    sections,
+    generatedAt: asNumber(root.generated_at),
+    raw: root,
+  };
+}
+
+export function normalizeConfigUpdateResult(raw: unknown): ConfigUpdateResult {
+  const root = recordOf(raw);
+  let config: RuntimeConfig | undefined;
+  if (isRecord(root.config) && Array.isArray(root.config.fields)) {
+    try {
+      config = normalizeRuntimeConfig(root.config);
+    } catch {
+      config = undefined;
+    }
+  }
+  return {
+    updated: toStringList(root.updated),
+    restartRequired: toStringList(root.restart_required),
+    config,
+    raw: root,
+  };
+}
+
+export function normalizeAgentImportResult(raw: unknown): {
+  created?: number;
+  total?: number;
+} {
+  const root = recordOf(raw);
+  return {
+    created: asNumber(root.created),
+    total: asNumber(root.total),
   };
 }
 

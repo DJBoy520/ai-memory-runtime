@@ -1,8 +1,8 @@
 import {
-  CloudUploadOutlined,
   DatabaseOutlined,
   LockOutlined,
   SafetyCertificateOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Spin, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
@@ -103,8 +103,8 @@ export default function Login() {
                 <span>记忆治理 · CAS 版本控制与软删除</span>
               </li>
               <li>
-                <CloudUploadOutlined />
-                <span>投影队列 · 死信重放与审计追溯</span>
+                <SyncOutlined />
+                <span>记忆同步 · 同步失败恢复与审计追溯</span>
               </li>
             </ul>
           </div>

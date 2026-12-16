@@ -10,7 +10,7 @@ umask 077
 
 # ---------- 参数 ----------
 AMR_DIR="${AMR_DIR:-$HOME/amr-deploy}"
-AMR_VERSION="${AMR_VERSION:-2.3.0}"
+AMR_VERSION="${AMR_VERSION:-2.4.0}"
 AMR_IMAGE="${AMR_IMAGE:-ckddkk/amr}"
 AMR_QDRANT_URL="${AMR_QDRANT_URL:?需要 AMR_QDRANT_URL，例如 http://192.0.2.50:6333}"
 AMR_QDRANT_API_KEY="${AMR_QDRANT_API_KEY:?需要 AMR_QDRANT_API_KEY}"
@@ -34,8 +34,8 @@ command -v openssl >/dev/null || { echo '需要 openssl' >&2; exit 1; }
 }
 
 # ---------- 目录 ----------
-mkdir -p "$AMR_DIR"/{config,secrets/tls,data,tokens,admin}
-chmod 700 "$AMR_DIR/admin"
+mkdir -p "$AMR_DIR"/{config,config/runtime,secrets/tls,data,tokens,admin,agents}
+chmod 700 "$AMR_DIR/admin" "$AMR_DIR/agents" "$AMR_DIR/config/runtime"
 cd "$AMR_DIR"
 
 # ---------- TLS：自包含私有 CA + 叶子（SAN=域名+宿主IP+本机回环） ----------
@@ -162,6 +162,8 @@ services:
       AMR_INTERNAL_TOKEN_FILE: /etc/amr/secrets/internal.token
       AMR_ADMIN_TOKEN_FILE: /etc/amr/secrets/admin.token
       AMR_AGENT_CREDENTIALS_FILE: /etc/amr/secrets/credentials.json
+      AMR_AGENT_REGISTRY_FILE: /etc/amr/agents/registry.json
+      AMR_CONFIG_OVERRIDES_FILE: /etc/amr/runtime/overrides.json
       XDG_RUNTIME_DIR: /run/amr
       PYTHONUNBUFFERED: "1"
     command: ["sh", "-c", "rm -f /run/amr/*.sock; exec python src/main.py"]
@@ -169,6 +171,8 @@ services:
       - amr-run:/run/amr
       - ./config/config.yaml:/etc/amr/config.yaml:ro
       - ./secrets:/etc/amr/secrets:ro
+      - ./agents:/etc/amr/agents:ro
+      - ./config/runtime:/etc/amr/runtime
       - ./data:/data/amr
       - ${AMR_MODEL_DIR}:/models/bge-m3:ro
     healthcheck:
@@ -188,6 +192,7 @@ services:
     environment:
       AMR_INTERNAL_AUTH_REQUIRED: "1"
       AMR_INTERNAL_TOKEN_FILE: /etc/amr/secrets/internal.token
+      AMR_AGENT_REGISTRY_FILE: /etc/amr/agents/registry.json
       XDG_RUNTIME_DIR: /run/amr
       PYTHONUNBUFFERED: "1"
     command: >
@@ -197,6 +202,7 @@ services:
       - amr-run:/run/amr
       - ./config/remote.json:/etc/amr/remote.json:ro
       - ./secrets:/etc/amr/secrets:ro
+      - ./agents:/etc/amr/agents:ro
     healthcheck:
       test: ["CMD", "curl", "-kfsS", "https://127.0.0.1:8443/healthz"]
       interval: 30s
@@ -219,6 +225,8 @@ services:
       AMR_ADMIN_HOST: 0.0.0.0
       AMR_ADMIN_PORT: ${AMR_ADMIN_PORT:-8444}
       AMR_ADMIN_PASSWORD_FILE: /data/amr-admin/bootstrap-password
+      AMR_AGENT_REGISTRY_FILE: /etc/amr/agents/registry.json
+      AMR_AGENT_CREDENTIALS_FILE: /etc/amr/secrets/credentials.json
       AMR_ADMIN_ALLOW_CIDRS: ${AMR_ADMIN_ALLOW_CIDRS:-127.0.0.1/32,::1/128}
       AMR_ADMIN_TLS_ENABLED: ${AMR_ADMIN_TLS_ENABLED:-0}
       AMR_ADMIN_TLS_CERT_FILE: /etc/amr/secrets/tls/server-chain.crt
@@ -231,6 +239,7 @@ services:
     volumes:
       - amr-run:/run/amr
       - ./secrets:/etc/amr/secrets:ro
+      - ./agents:/etc/amr/agents
       - ./admin:/data/amr-admin
     healthcheck:
       test: ["CMD-SHELL", "if [ \"$$AMR_ADMIN_TLS_ENABLED\" = 1 ]; then curl -kfsS https://127.0.0.1:$$AMR_ADMIN_PORT/healthz; else curl -fsS http://127.0.0.1:$$AMR_ADMIN_PORT/healthz; fi"]
@@ -244,9 +253,9 @@ EOF2
 
 # ---------- 权限 ----------
 CHOWN_UID="${AMR_CHOWN_UID:-1000}"
-if command -v chown >/dev/null; then chown -R "$CHOWN_UID:$CHOWN_UID" config secrets data admin 2>/dev/null || true; fi
-chmod 700 config secrets admin
-find config secrets admin -type f -exec chmod 600 {} \;
+if command -v chown >/dev/null; then chown -R "$CHOWN_UID:$CHOWN_UID" config secrets data admin agents 2>/dev/null || true; fi
+chmod 700 config secrets admin agents config/runtime
+find config secrets admin agents -type f -exec chmod 600 {} \;
 
 # ---------- 启动 + 等健康 ----------
 COMPOSE_PROFILE_ARGS=()

@@ -274,10 +274,10 @@ export default function MemoryDrawer({ memoryId, open, onClose, onChanged }: Mem
         { key: 'collection', label: '集合', children: valueOrDash(currentMemory.collection_name) },
         {
           key: 'projection',
-          label: '投影',
+          label: '同步状态',
           children:
             currentMemory.projection_class || currentMemory.projection_revision !== undefined
-              ? `${currentMemory.projection_class ?? '—'} · r${currentMemory.projection_revision ?? '—'}`
+              ? `${currentMemory.projection_class ?? '—'} · 记忆版本 v${currentMemory.projection_revision ?? '—'}`
               : '—',
         },
         {

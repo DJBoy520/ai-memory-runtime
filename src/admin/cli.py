@@ -20,6 +20,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from src.admin.rpc import AdminClient, AdminRPCError, DEFAULT_ADMIN_SOCKET
+from src.agent_access import registry_store
 from src.admin.web.settings import (
     AdminSettings,
     AdminSettingsError,
@@ -308,6 +309,161 @@ def _cmd_web_doctor(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------------------
+# agent registry commands
+# ---------------------------------------------------------------------------
+def _registry_path(args: argparse.Namespace) -> str:
+    return (
+        getattr(args, "registry", None)
+        or os.environ.get("AMR_AGENT_REGISTRY_FILE")
+        or registry_store.DEFAULT_REGISTRY_PATH
+    )
+
+
+def _tools_from_args(args: argparse.Namespace) -> List[str]:
+    raw = _split_csv(args.tools) if getattr(args, "tools", None) else []
+    template = getattr(args, "template", None)
+    if raw:
+        return raw
+    if template:
+        if template not in registry_store.TEMPLATES:
+            raise SystemExit(f"未知模板: {template}")
+        return list(registry_store.TEMPLATES[template]["tools"])
+    return list(registry_store.TEMPLATES["readwrite"]["tools"])
+
+
+def _print_agent(agent: Dict[str, Any]) -> None:
+    print(f"{agent['agent_id']}\t{'enabled' if agent['enabled'] else 'disabled'}\t{agent['tool_count']} tools\t••••{agent.get('token_hint','')}\t{agent.get('display_name','')}")
+
+
+def _cmd_agents(args: argparse.Namespace) -> int:
+    path = _registry_path(args)
+    try:
+        if args.agents_command == "list":
+            agents = registry_store.list_agents(path)
+            if args.json:
+                _print_json(agents)
+            else:
+                print("AGENT\tSTATUS\tTOOLS\tTOKEN\tDISPLAY_NAME")
+                for agent in agents:
+                    _print_agent(agent)
+            return 0
+        if args.agents_command == "show":
+            _print_json(registry_store.get_agent(args.agent_id, path))
+            return 0
+        if args.agents_command == "add":
+            tools = _tools_from_args(args)
+            token = None
+            if args.token_file:
+                token = Path(args.token_file).read_text(encoding="utf-8").strip()
+            agent, plain = registry_store.create_agent(
+                args.agent_id,
+                tools,
+                display_name=args.display_name,
+                enabled=not args.disabled,
+                token=token,
+                path=path,
+            )
+            _print_json(agent)
+            print("\n新 token（只显示一次，请立即保存到客户端）：")
+            print(plain)
+            return 0
+        if args.agents_command in ("enable", "disable"):
+            agent = registry_store.set_enabled(
+                args.agent_id, args.agents_command == "enable", path
+            )
+            print(f"{agent['agent_id']}: {'enabled' if agent['enabled'] else 'disabled'}")
+            return 0
+        if args.agents_command == "rotate":
+            agent, plain = registry_store.rotate_token(args.agent_id, path)
+            _print_json(agent)
+            print("\n新 token（只显示一次，请立即更新客户端）：")
+            print(plain)
+            return 0
+        if args.agents_command == "set-token":
+            if not args.token_file:
+                raise SystemExit("set-token 需要 --token-file")
+            token = Path(args.token_file).read_text(encoding="utf-8").strip()
+            agent = registry_store.update_agent(args.agent_id, token=token, path=path)
+            _print_json(agent)
+            return 0
+        if args.agents_command == "rm":
+            if not args.yes:
+                raise SystemExit("删除 agent 需要 --yes")
+            registry_store.delete_agent(args.agent_id, path)
+            print(f"{args.agent_id}: deleted")
+            return 0
+        if args.agents_command == "import":
+            payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            result = registry_store.import_registry(payload, path)
+            _print_json(result)
+            return 0
+        if args.agents_command == "export":
+            payload = registry_store.export_registry(path)
+            text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+            if args.output:
+                out = Path(args.output)
+                out.write_text(text, encoding="utf-8")
+                os.chmod(out, 0o600)
+                print(f"exported to {out}")
+            else:
+                print(text, end="")
+            return 0
+    except (registry_store.RegistryError, OSError, ValueError, json.JSONDecodeError) as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
+    raise SystemExit("未知 agents 命令")
+
+
+# ---------------------------------------------------------------------------
+# runtime config commands
+# ---------------------------------------------------------------------------
+def _config_value(raw: str) -> Any:
+    text = raw.strip()
+    if text.lower() == "true":
+        return True
+    if text.lower() == "false":
+        return False
+    if text.lower() == "null":
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return raw
+
+
+async def _cmd_config(args: argparse.Namespace) -> int:
+    client = AdminClient(socket_path=args.socket, token_file=args.token_file)
+    try:
+        if args.config_command == "get":
+            view = await client.get_config()
+            if args.json:
+                _print_json(view)
+            else:
+                for field in view.get("fields", []):
+                    if field.get("type") == "readonly":
+                        continue
+                    value = field.get("value")
+                    if field.get("type") == "secret":
+                        value = "•••• 已配置" if field.get("configured") else "未配置"
+                    print(f"{field['key']}\t{value}\t({field.get('apply','')})")
+            return 0
+        if args.config_command == "set":
+            updates: Dict[str, Any] = {}
+            for item in args.assignments:
+                if "=" not in item:
+                    raise SystemExit(f"参数必须为 key=value: {item}")
+                key, raw = item.split("=", 1)
+                updates[key.strip()] = _config_value(raw)
+            result = await client.update_config(updates)
+            _print_json(result)
+            return 0
+    except AdminRPCError as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
+    raise SystemExit("未知 config 命令")
+
+
+# ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
 def _add_common_admin(parser: argparse.ArgumentParser) -> None:
@@ -393,6 +549,47 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--token-file", default=None)
     doctor.set_defaults(func=_cmd_web_doctor)
 
+    agents = sub.add_parser("agents", help="manage the agent registry")
+    agents_sub = agents.add_subparsers(dest="agents_command", required=True)
+    a_list = agents_sub.add_parser("list", help="list agents")
+    a_list.add_argument("--registry")
+    a_list.add_argument("--json", action="store_true")
+    a_show = agents_sub.add_parser("show", help="show one agent")
+    a_show.add_argument("agent_id")
+    a_show.add_argument("--registry")
+    a_add = agents_sub.add_parser("add", help="create an agent and show its token once")
+    a_add.add_argument("agent_id")
+    a_add.add_argument("--display-name")
+    a_add.add_argument("--template", default=None)
+    a_add.add_argument("--tools", action="append", default=None)
+    a_add.add_argument("--token-file", help="use an existing token instead of generating")
+    a_add.add_argument("--disabled", action="store_true")
+    a_add.add_argument("--registry")
+    for name in ("enable", "disable", "rotate", "rm"):
+        cmd = agents_sub.add_parser(name)
+        cmd.add_argument("agent_id")
+        cmd.add_argument("--registry")
+        if name == "rm":
+            cmd.add_argument("--yes", action="store_true")
+    set_token = agents_sub.add_parser("set-token", help="replace an existing agent token from a private file")
+    set_token.add_argument("agent_id")
+    set_token.add_argument("--token-file", required=True)
+    set_token.add_argument("--registry")
+    a_import = agents_sub.add_parser("import", help="import agent definitions")
+    a_import.add_argument("file")
+    a_import.add_argument("--registry")
+    a_export = agents_sub.add_parser("export", help="export definitions and token hashes (sensitive backup)")
+    a_export.add_argument("--output")
+    a_export.add_argument("--registry")
+    agents.set_defaults(func=_cmd_agents)
+
+    config = sub.add_parser("config", help="read or update runtime configuration")
+    config_sub = config.add_subparsers(dest="config_command", required=True)
+    c_get = config_sub.add_parser("get")
+    c_get.add_argument("--json", action="store_true")
+    c_set = config_sub.add_parser("set")
+    c_set.add_argument("assignments", nargs="+")
+
     return parser
 
 
@@ -401,6 +598,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "web":
         return int(args.func(args))
+    if args.command == "agents":
+        return int(args.func(args))
+    if args.command == "config":
+        return asyncio.run(_cmd_config(args))
     try:
         result = asyncio.run(_run_socket_command(args))
     except (AdminRPCError, ConnectionError, RuntimeError, OSError) as exc:

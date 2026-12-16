@@ -51,9 +51,9 @@ def build_runtime(
         TypeError: ``authenticator`` 不是 :class:`TokenAuthenticator`。
         ValueError: 套接字路径非法或指向同一真实路径。
     """
-    if not isinstance(authenticator, TokenAuthenticator):
+    if not callable(getattr(authenticator, "authenticate", None)):
         raise TypeError(
-            "authenticator must be an instance of TokenAuthenticator, "
+            "authenticator must provide an authenticate() method, "
             f"got {type(authenticator).__name__}"
         )
 

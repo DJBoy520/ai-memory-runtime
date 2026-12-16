@@ -86,6 +86,27 @@ CPU 使用 FP32，CUDA 使用 FP16；两种模式共享同一个 BGE-M3 模型�
 ./scripts/amr-admin web access --allow 127.0.0.1/32 --allow 192.0.2.0/24
 ```
 
+### 3.2 Agent 与运行配置（2.4.0）
+
+```bash
+./scripts/amr-admin agents list
+./scripts/amr-admin agents add <id> --template codex
+./scripts/amr-admin agents disable <id>
+./scripts/amr-admin agents rotate <id>          # 新 token 只显示一次
+./scripts/amr-admin agents rm <id> --yes
+./scripts/amr-admin config get
+./scripts/amr-admin config set search.default_score_threshold=0.6
+```
+
+调度目录：
+
+```text
+agents/registry.json              # 0600，仅存 token 哈希
+config/runtime/overrides.json     # 0600，Web/CLI 修改的配置
+```
+
+`credentials.json` 首次启动自动迁移；原文件保留作为回滚/兼容回退。
+
 启动方式、TLS 与 compose profile 见 [ADMIN-CONSOLE](ADMIN-CONSOLE.md) 和 [Docker runbook](DOC-AMR-10-DOCKER-UNRAID.md)。管理端配置保存在 `$AMR_ADMIN_DATA_DIR/admin.json`（0600）；证书/端口变更需重启容器。
 
 容器部署时，在容器内执行同样的命令；`AMR_ADMIN_TOKEN_FILE` 指向管理令牌文件。
@@ -106,7 +127,7 @@ CPU 使用 FP32，CUDA 使用 FP16；两种模式共享同一个 BGE-M3 模型�
    curl -X POST "http://<qdrant>:6333/collections/ai_memory/snapshots" \
         -H "api-key: <key>"
    ```
-5. 归档 `config/`、`secrets/`、`admin/admin.json`、`.env`（密钥与密码哈希单独加密保存）。
+5. 归档 `config/`、`config/runtime/`、`agents/`、`secrets/`、`admin/admin.json`、`.env`（密钥、token 哈希与密码哈希单独加密保存）。
 
 **恢复**：停 daemon → 删除目标目录残留的 `sessions.db-wal` / `-shm` → 用备份文件原子替换 `sessions.db` → 跑 `PRAGMA integrity_check` → 恢复 Qdrant 快照 → 启动并跑 `amr_doctor.py`。
 

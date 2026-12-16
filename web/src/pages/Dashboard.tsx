@@ -1,8 +1,8 @@
 import {
   ArrowRightOutlined,
   CloudServerOutlined,
-  CloudUploadOutlined,
   DatabaseOutlined,
+  FileSearchOutlined,
   FolderOpenOutlined,
   ReloadOutlined,
   RobotOutlined,
@@ -175,7 +175,7 @@ export default function Dashboard() {
     <div className="page">
       <PageHeader
         title="总览"
-        description="AMR 运行健康、记忆治理与投影队列的实时概览。"
+        description="AMR 运行健康、记忆治理与记忆同步的实时概览。"
         extra={
           <Space wrap>
             <Typography.Text type="secondary" className="last-updated">
@@ -258,7 +258,7 @@ export default function Dashboard() {
                 icon={<CloudServerOutlined />}
                 tag={<HealthTag ok={overview.qdrant?.ok} />}
                 detail={overview.qdrant?.error || overview.qdrant?.url || '—'}
-                hint="向量投影存储"
+                hint="向量索引存储"
               />
             </Col>
             <Col xs={24} md={8}>
@@ -315,7 +315,7 @@ export default function Dashboard() {
               <StatCard
                 title="待审候选"
                 value={overview.candidatesPending}
-                icon={<CloudUploadOutlined />}
+                icon={<FileSearchOutlined />}
                 footer="需要人工裁决"
                 action={
                   <Button
@@ -491,20 +491,20 @@ export default function Dashboard() {
             <Col xs={24} xl={14}>
               <Card
                 className="panel-card"
-                title="投影队列"
+                title="记忆同步"
                 extra={
                   <Button type="link" size="small" onClick={() => navigate('/outbox')}>
-                    查看队列 <ArrowRightOutlined />
+                    查看同步 <ArrowRightOutlined />
                   </Button>
                 }
               >
                 <Row gutter={[16, 16]}>
                   <Col xs={8}>
-                    <Statistic title="待处理" value={overview.outbox.pending ?? '—'} />
+                    <Statistic title="等待同步" value={overview.outbox.pending ?? '—'} />
                   </Col>
                   <Col xs={8}>
                     <Statistic
-                      title="死信"
+                      title="同步失败"
                       value={overview.outbox.deadLetter ?? '—'}
                       valueStyle={
                         overview.outbox.deadLetter
@@ -514,12 +514,12 @@ export default function Dashboard() {
                     />
                   </Col>
                   <Col xs={8}>
-                    <Statistic title="总任务" value={overview.outbox.total ?? '—'} />
+                    <Statistic title="同步任务" value={overview.outbox.total ?? '—'} />
                   </Col>
                 </Row>
                 <div className="outbox-foot">
                   <span>
-                    最老待处理：
+                    最长等待：
                     {overview.outbox.oldestPendingAgeSeconds !== undefined
                       ? formatDuration(overview.outbox.oldestPendingAgeSeconds)
                       : overview.outbox.oldestPendingAt !== undefined
@@ -529,17 +529,20 @@ export default function Dashboard() {
                         : '—'}
                   </span>
                   <span>
-                    已完成 {overview.outbox.done ?? '—'} · 共{' '}
+                    已同步 {overview.outbox.done ?? '—'} · 共{' '}
                     {Object.keys(overview.outbox.counts).length || '—'} 种状态
                   </span>
                 </div>
+                <Typography.Text type="secondary" className="field-hint">
+                  记忆先写 SQLite，后台同步到 Qdrant 供语义检索；失败不丢记忆，可重新同步。
+                </Typography.Text>
                 {overview.outbox.deadLetter ? (
                   <Alert
                     type="error"
                     showIcon
                     className="dashboard-inline-alert"
-                    message={`存在 ${overview.outbox.deadLetter} 条死信任务`}
-                    description="死信需要人工检查并重放，否则向量投影会持续落后。"
+                    message={`存在 ${overview.outbox.deadLetter} 条同步失败记录`}
+                    description="记忆不会丢失，但语义检索结果可能暂时落后；请重新同步。"
                     action={
                       <Button
                         size="small"

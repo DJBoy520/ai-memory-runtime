@@ -1,4 +1,4 @@
-import { Tag } from 'antd';
+import { Tag, Tooltip } from 'antd';
 import type { ReactNode } from 'react';
 
 export const MEMORY_STATUSES = [
@@ -89,18 +89,22 @@ export function OperationTag({ operation }: { operation?: string }) {
 }
 
 const OUTBOX_STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  pending: { label: '待处理', color: 'gold' },
-  processing: { label: '处理中', color: 'blue' },
-  done: { label: '已完成', color: 'green' },
-  dead_letter: { label: '死信', color: 'red' },
-  failed: { label: '失败', color: 'red' },
+  pending: { label: '等待同步', color: 'gold' },
+  processing: { label: '同步中', color: 'blue' },
+  done: { label: '已同步', color: 'green' },
+  dead_letter: { label: '同步失败', color: 'red' },
+  failed: { label: '同步失败', color: 'red' },
 };
 
 export function OutboxStatusTag({ status }: { status?: string }) {
   const key = (status ?? '').toLowerCase();
   const meta = OUTBOX_STATUS_LABELS[key];
   if (!meta) return <Tag>{status || '—'}</Tag>;
-  return <Tag color={meta.color}>{meta.label}</Tag>;
+  return (
+    <Tooltip title={`内部状态：${status}`}>
+      <Tag color={meta.color}>{meta.label}</Tag>
+    </Tooltip>
+  );
 }
 
 const CANDIDATE_STATE_LABELS: Record<string, { label: string; color: string }> = {

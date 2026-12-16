@@ -11,13 +11,20 @@
 import type {
   AccessUpdateResult,
   AdminSettings,
+  AgentCreatePayload,
+  AgentImportResult,
+  AgentMutationResult,
+  AgentsPayload,
+  AgentUpdatePayload,
   AuditEntry,
   AuthLoginResponse,
   AuthMeResponse,
   CandidatePage,
   CertInfo,
   CollectionInfo,
+  ConfigUpdateResult,
   DeadLetter,
+  JsonRecord,
   MemoryDetail,
   MemoryRecord,
   MutationResult,
@@ -26,21 +33,27 @@ import type {
   Paged,
   ProjectSummary,
   ReplayResult,
+  RuntimeConfig,
   SessionDetail,
   SessionSummary,
   SystemInfo,
   TlsUpdateResult,
 } from './types';
 import {
+  normalizeAgentImportResult,
+  normalizeAgentMutationResult,
+  normalizeAgentsPayload,
   normalizeCandidates,
   normalizeCert,
   normalizeCollections,
+  normalizeConfigUpdateResult,
   normalizeDeadLetter,
   normalizeMemoryDetail,
   normalizeOutboxSummary,
   normalizeOverview,
   normalizePaged,
   normalizeProjects,
+  normalizeRuntimeConfig,
   normalizeSessionDetail,
   normalizeSession,
   normalizeSettings,
@@ -446,6 +459,68 @@ export const api = {
     return request<{ collection?: string; snapshot_name?: string }>(
       `/api/collections/${pathId(collection)}/snapshot`,
       { method: 'POST', body: {} },
+    );
+  },
+
+  // -- agent access (2.4.0) ---------------------------------------------
+  async agents(): Promise<AgentsPayload> {
+    return normalizeAgentsPayload(await request<unknown>('/api/agents'));
+  },
+
+  async createAgent(payload: AgentCreatePayload): Promise<AgentMutationResult> {
+    return normalizeAgentMutationResult(
+      await request<unknown>('/api/agents', { method: 'POST', body: payload }),
+    );
+  },
+
+  async updateAgent(
+    agentId: string,
+    payload: AgentUpdatePayload,
+  ): Promise<AgentMutationResult> {
+    return normalizeAgentMutationResult(
+      await request<unknown>(`/api/agents/${pathId(agentId)}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    );
+  },
+
+  async rotateAgentToken(agentId: string): Promise<AgentMutationResult> {
+    return normalizeAgentMutationResult(
+      await request<unknown>(`/api/agents/${pathId(agentId)}/rotate`, {
+        method: 'POST',
+        body: {},
+      }),
+    );
+  },
+
+  async deleteAgent(agentId: string, reason?: string): Promise<AgentMutationResult> {
+    return normalizeAgentMutationResult(
+      await request<unknown>(
+        withQuery(`/api/agents/${pathId(agentId)}`, { reason }),
+        { method: 'DELETE' },
+      ),
+    );
+  },
+
+  exportAgents(): Promise<JsonRecord> {
+    return request<JsonRecord>('/api/agents/export');
+  },
+
+  async importAgents(payload: JsonRecord): Promise<AgentImportResult> {
+    return normalizeAgentImportResult(
+      await request<unknown>('/api/agents/import', { method: 'POST', body: payload }),
+    );
+  },
+
+  // -- structured runtime config (2.4.0) --------------------------------
+  async config(): Promise<RuntimeConfig> {
+    return normalizeRuntimeConfig(await request<unknown>('/api/config'));
+  },
+
+  async updateConfig(updates: Record<string, unknown>): Promise<ConfigUpdateResult> {
+    return normalizeConfigUpdateResult(
+      await request<unknown>('/api/config', { method: 'PATCH', body: { updates } }),
     );
   },
 

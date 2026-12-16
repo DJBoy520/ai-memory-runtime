@@ -2,11 +2,11 @@
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#2563eb" />
-      <stop offset="1" stop-color="#0f172a" />
+      <stop offset="1" stop-color="#0d9488" />
     </linearGradient>
   </defs>
   <rect width="64" height="64" rx="14" fill="url(#g)" />
   <path d="M18 22.5 32 15l14 7.5v19L32 49l-14-7.5z" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" />
   <path d="M18 22.5 32 30l14-7.5M32 30v19" fill="none" stroke="#fff" stroke-width="3.2" stroke-linejoin="round" />
-  <circle cx="32" cy="30" r="3.2" fill="#60a5fa" />
+  <circle cx="32" cy="30" r="3.2" fill="#5eead4" />
 </svg>

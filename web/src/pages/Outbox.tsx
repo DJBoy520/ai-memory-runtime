@@ -1,6 +1,6 @@
 import {
   ReloadOutlined,
-  RollbackOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -138,28 +138,28 @@ export default function Outbox() {
         ),
     },
     {
-      title: '目标集合',
+      title: '目标索引库',
       dataIndex: 'target_collection',
       width: 150,
       ellipsis: true,
       render: (value: string | undefined) => value || '—',
     },
     {
-      title: '投影版本',
+      title: '记忆版本',
       dataIndex: 'projection_revision',
       width: 96,
       render: (value: number | undefined) =>
-        value === undefined ? '—' : <span className="mono-sm">r{value}</span>,
+        value === undefined ? '—' : <span className="mono-sm">v{value}</span>,
     },
     {
-      title: '重试',
+      title: '重试次数',
       dataIndex: 'retry_count',
       width: 82,
       render: (value: number | undefined) =>
         value === undefined ? '—' : <Tag color={value > 0 ? 'orange' : 'default'}>{value} 次</Tag>,
     },
     {
-      title: '最后错误',
+      title: '失败原因',
       dataIndex: 'last_error',
       ellipsis: true,
       render: (value: string | null | undefined) =>
@@ -172,7 +172,7 @@ export default function Outbox() {
         ),
     },
     {
-      title: '死信时间',
+      title: '失败时间',
       dataIndex: 'dead_letter_at',
       width: 174,
       render: (value: number | undefined) => <span className="mono-sm">{formatDateTime(value)}</span>,
@@ -184,7 +184,7 @@ export default function Outbox() {
       fixed: 'right',
       render: (_value, record) => (
         <Button type="link" size="small" onClick={() => openReplay([record.id])}>
-          重放
+          重新同步
         </Button>
       ),
     },
@@ -198,13 +198,15 @@ export default function Outbox() {
   return (
     <div className="page">
       <PageHeader
-        title="投影队列"
-        description="查看 SQLite 到 Qdrant 的异步投影状态，检查并重放死信任务。"
+        title="记忆同步"
+        description="查看记忆从 SQLite 同步到 Qdrant 的进度；失败记录可重新同步。"
         extra={
           <Space wrap>
             {summaryLoading ? null : (
               <Typography.Text type="secondary">
-                {summary ? `待处理 ${summary.pending ?? '—'} · 死信 ${summary.deadLetter ?? '—'}` : '—'}
+                {summary
+                  ? `等待同步 ${summary.pending ?? '—'} · 同步失败 ${summary.deadLetter ?? '—'}`
+                  : '—'}
               </Typography.Text>
             )}
             {replayButton}
@@ -212,12 +214,20 @@ export default function Outbox() {
         }
       />
 
+      <Alert
+        type="info"
+        showIcon
+        className="page-alert"
+        message="记忆先写 SQLite，后台同步到 Qdrant 供语义检索"
+        description="同步失败不会丢失记忆，只会暂时缺少向量检索结果；修复根因后可在这里重新同步。"
+      />
+
       {summaryError ? (
         <Alert
           type="error"
           showIcon
           className="page-alert"
-          message="加载投影汇总失败"
+          message="加载记忆同步状态失败"
           description={summaryError}
           action={
             <Button size="small" onClick={() => void loadSummary()}>
@@ -235,40 +245,40 @@ export default function Outbox() {
         <Row gutter={[16, 16]} className="dashboard-section">
           <Col xs={12} lg={6}>
             <MetricCard
-              title="待处理"
+              title="等待同步"
               value={summary?.pending}
-              footer={summary ? '等待消费者投影' : '接口未返回'}
+              footer={summary ? '等待后台写入索引库' : '接口未返回'}
             />
           </Col>
           <Col xs={12} lg={6}>
             <MetricCard
-              title="已完成"
+              title="已同步"
               value={summary?.done}
-              footer={summary ? '成功写入向量库' : '接口未返回'}
+              footer={summary ? '已写入目标索引库' : '接口未返回'}
             />
           </Col>
           <Col xs={12} lg={6}>
             <MetricCard
-              title="死信"
+              title="同步失败"
               value={summary?.deadLetter}
               danger={Boolean(summary?.deadLetter)}
               footer={
                 summary?.deadLetter ? (
-                  <span className="error-text">需要人工检查并重放</span>
+                  <span className="error-text">记忆未丢失，可重新同步</span>
                 ) : (
-                  '暂无死信'
+                  '暂无失败记录'
                 )
               }
             />
           </Col>
           <Col xs={12} lg={6}>
             <MetricCard
-              title="最老待处理"
+              title="最长等待"
               value={oldestAge !== undefined ? formatDuration(oldestAge) : undefined}
               footer={
                 summary?.oldestPendingAt
-                  ? `最早入队 ${formatDateTime(summary.oldestPendingAt)}`
-                  : '无待处理任务'
+                  ? `最早等待 ${formatDateTime(summary.oldestPendingAt)}`
+                  : '无等待任务'
               }
             />
           </Col>
@@ -278,7 +288,7 @@ export default function Outbox() {
       {summary ? (
         <Card className="panel-card outbox-totals" size="small">
           <Space wrap split={<span className="footer-dot">·</span>}>
-            <span>总任务 {summary.total ?? '—'}</span>
+            <span>同步任务 {summary.total ?? '—'}</span>
             <span>
               状态分布：
               {Object.keys(summary.counts).length ? (
@@ -300,7 +310,7 @@ export default function Outbox() {
 
       <Card
         className="panel-card table-card"
-        title="死信任务"
+        title="同步失败记录"
         extra={
           <Space wrap>
             <Select
@@ -321,11 +331,11 @@ export default function Outbox() {
             <Button
               size="small"
               type="primary"
-              icon={<RollbackOutlined />}
+              icon={<SyncOutlined />}
               disabled={!selectedIds.length}
               onClick={() => openReplay(selectedIds)}
             >
-              重放选中{selectedIds.length ? `（${selectedIds.length}）` : ''}
+              重新同步选中{selectedIds.length ? `（${selectedIds.length}）` : ''}
             </Button>
             <Button
               size="small"
@@ -333,7 +343,7 @@ export default function Outbox() {
               disabled={!hasDeadLetters}
               onClick={() => openReplay(null)}
             >
-              重放全部
+              重新同步全部
             </Button>
           </Space>
         }
@@ -343,7 +353,7 @@ export default function Outbox() {
             type="error"
             showIcon
             className="page-alert"
-            message="加载死信列表失败"
+            message="加载同步失败记录失败"
             description={deadError}
             action={
               <Button size="small" onClick={() => void loadDeadLetters()}>
@@ -358,7 +368,7 @@ export default function Outbox() {
             showIcon
             className="page-alert"
             message="已达到查询上限"
-            description={`当前加载 ${deadLetters.items.length} 条，可能还有更多死信。可先重放已加载的任务后刷新。`}
+            description={`当前加载 ${deadLetters.items.length} 条，可能还有更多同步失败记录。可先重新同步已加载的任务后刷新。`}
           />
         ) : null}
         <Table<DeadLetter>
@@ -378,7 +388,7 @@ export default function Outbox() {
             ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="没有死信任务，投影队列健康"
+                description="没有同步失败记录，记忆同步正常"
               />
             ),
           }}
@@ -386,11 +396,11 @@ export default function Outbox() {
             expandedRowRender: (record) => (
               <div>
                 <div className="subsection-title">
-                  <Typography.Text strong>完整错误</Typography.Text>
+                  <Typography.Text strong>完整失败原因</Typography.Text>
                 </div>
                 <pre className="content-pre error-pre">{record.last_error || '—'}</pre>
                 <div className="subsection-title">
-                  <Typography.Text strong>原始任务</Typography.Text>
+                  <Typography.Text strong>原始同步任务</Typography.Text>
                 </div>
                 <pre className="content-pre">{JSON.stringify(record.raw, null, 2)}</pre>
               </div>
@@ -403,24 +413,24 @@ export default function Outbox() {
       <ConfirmAction
         open={replayOpen}
         onClose={() => setReplayOpen(false)}
-        title={replayIds === null ? '重放全部死信任务' : '重放选中的死信任务'}
+        title={replayIds === null ? '重新同步全部失败记录' : '重新同步选中的失败记录'}
         description={
           replayIds === null
-            ? '所有死信任务将被重置为待处理并重新进入投影队列，由消费者重新写入 Qdrant。'
-            : `${replayIds.length} 条死信任务将被重置为待处理并重新进入投影队列。`
+            ? '所有同步失败记录将重新进入等待队列，由后台重新写入 Qdrant 目标索引库。'
+            : `${replayIds.length} 条同步失败记录将重新进入等待队列。`
         }
-        warning="重放不会删除任务；若根因未修复，任务可能再次失败并回到死信状态。"
-        okText={replayIds === null ? '确认重放全部' : '确认重放'}
+        warning="重新同步不会删除记忆；若根因未修复，任务可能再次失败。"
+        okText={replayIds === null ? '确认同步全部' : '确认重新同步'}
         danger
         onConfirm={async () => {
           const result = await api.replayOutbox(replayIds === null ? undefined : replayIds);
           const count = result.replayed_count;
           void message.success(
             count !== undefined
-              ? `已重放 ${count} 条投影任务`
+              ? `已重新同步 ${count} 条记忆任务`
               : replayIds === null
-                ? '已提交全部死信重放'
-                : `已提交 ${replayIds.length} 条任务重放`,
+                ? '已提交全部同步失败记录的重新同步'
+                : `已提交 ${replayIds.length} 条任务重新同步`,
           );
           setSelectedKeys([]);
           await Promise.all([loadSummary(), loadDeadLetters()]);

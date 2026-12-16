@@ -1,6 +1,6 @@
 # AMR 管理控制台（2.3.0）设计与接口契约
 
-状态：2.3.0 已实现。管理控制台是**人类运维入口**，不替代 Agent 使用的 MCP。
+状态：2.4.0 已实现。管理控制台是**人类运维入口**，不替代 Agent 使用的 MCP。
 daemon 继续保持零 TCP、单写者；控制台是独立 sidecar，通过 admin UDS 访问 daemon。
 
 ## 1. 边界
@@ -17,6 +17,8 @@ daemon 继续保持零 TCP、单写者；控制台是独立 sidecar，通过 adm
 AMR_ADMIN_SOCKET=/run/amr/qdrant-bge-admin.sock
 AMR_ADMIN_TOKEN_FILE=/etc/amr/secrets/admin.token
 AMR_ADMIN_DATA_DIR=/data/amr-admin       # 0700，保存 admin.json 与可选的 tls/
+AMR_AGENT_REGISTRY_FILE=/etc/amr/agents/registry.json   # 2.4，agent token 哈希
+AMR_CONFIG_OVERRIDES_FILE=/etc/amr/runtime/overrides.json # 2.4，配置 overrides
 AMR_ADMIN_HOST=127.0.0.1
 AMR_ADMIN_PORT=8080
 AMR_ADMIN_PASSWORD / AMR_ADMIN_PASSWORD_FILE   # 首次启动 bootstrap
@@ -51,6 +53,10 @@ AMR_ADMIN_TLS_REQUIRE_CLIENT_CERT=0
 9. 响应头：CSP、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`。
 10. 管理端动作写 `admin_audit_log`；不记录记忆正文、令牌、私钥。
 
+## 3.1 Agent 注册表（2.4）
+
+`registry.json` 只保存 `token_hash`（SHA-256）和末四位 `token_hint`，不保存明文 token；网关与 daemon 按 mtime 热加载。Web 与 CLI 共用同一注册表，支持新增、删除、启停、工具授权、token 生成/轮换；新 token 只展示一次。
+
 ## 4. Admin RPC（daemon 端）
 
 在现有 `dispatch_admin_rpc` 上新增，全部走 admin UDS：
@@ -68,6 +74,9 @@ AMR_ADMIN_TLS_REQUIRE_CLIENT_CERT=0
 | `admin.candidates.approve` | `candidate_id/project_id/evidence_digest/expected_version?/change_reason?/actor` |
 | `admin.candidates.reject` | `candidate_id/project_id/reason/actor` |
 | `admin.outbox.summary` | 各状态计数、最老 pending 时长 |
+| `admin.config.get` | 结构化运行配置与可编辑元数据 |
+| `admin.config.update` | 校验并持久化配置 overrides；即时/重启生效 |
+| `admin.audit.record` | 管理端 Agent 操作审计 |
 | `admin.outbox.dead_letters` | 死信列表（复用现有） |
 | `admin.outbox.replay` | 重放（复用现有） |
 | `admin.sessions.list` | 会话列表 + 消息数 |
@@ -112,6 +121,15 @@ AMR_ADMIN_TLS_REQUIRE_CLIENT_CERT=0
 | `POST /api/settings/tls` | `{cert_pem, key_pem, client_ca_pem?, require_client_cert?}` |
 | `PUT /api/settings/access` | `{allow_cidrs, deny_cidrs, trusted_proxies, confirm_lockout?}` |
 | `POST /api/settings/password` | `{current_password, new_password}` |
+| `GET /api/agents` | Agent 列表、模板、工具目录（不含 token/hash） |
+| `POST /api/agents` | 新建 Agent；返回一次 token |
+| `PATCH /api/agents/{id}` | 启停、显示名、工具 |
+| `POST /api/agents/{id}/rotate` | 轮换 token；返回一次新 token |
+| `DELETE /api/agents/{id}?reason=` | 删除 Agent |
+| `GET /api/agents/export` | 导出定义与 token 哈希（可恢复，按敏感文件保管） |
+| `POST /api/agents/import` | 导入 Agent 定义 |
+| `GET /api/config` | 字段化运行配置 |
+| `PATCH /api/config` | `{updates:{key:value}}`；返回 restart_required |
 | `GET /api/collections` | 集合点数 |
 | `POST /api/collections/{name}/snapshot` | 创建快照 |
 

@@ -21,6 +21,14 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 from src.admin import read_api
+from src.config_runtime import (
+    apply_runtime_updates,
+    config_view,
+    load_config_with_overrides,
+    save_overrides,
+    set_config_value,
+    validate_updates,
+)
 from config.settings import check_and_fix_file_permissions, load_config
 from src.core.engine import BGEM3Engine
 from src.core.qdrant import QdrantManager
@@ -206,7 +214,8 @@ class AMRApplication:
             cfg_file = Path(__file__).resolve().parent.parent / "config" / "config.yaml"
 
         check_and_fix_file_permissions(cfg_file)
-        self.config = load_config(cfg_file)
+        self.config_overrides_path = os.environ.get("AMR_CONFIG_OVERRIDES_FILE") or "config/runtime/overrides.json"
+        self.config = load_config_with_overrides(cfg_file, self.config_overrides_path)
 
         logger.info("Initializing Storage (SQLite WAL)...")
         self.session_store = session_store if session_store is not None else SessionStore(config=self.config)
@@ -705,6 +714,60 @@ class AMRApplication:
                     getattr(self, "config", None),
                     getattr(self, "engine", None),
                 )
+            elif method == "admin.config.get":
+                return await asyncio.to_thread(
+                    config_view, self.config, self.config_overrides_path
+                )
+            elif method == "admin.config.update":
+                updates = params.get("updates")
+                if not isinstance(updates, dict) or not updates:
+                    raise RpcInvalidArgument("Parameter 'updates' must be a non-empty object.")
+                actor = _admin_actor(params)
+                try:
+                    normalized, restart_keys = await asyncio.to_thread(
+                        validate_updates, updates, self.config
+                    )
+                except ValueError as exc:
+                    raise RpcInvalidArgument(str(exc)) from None
+                try:
+                    await asyncio.to_thread(
+                        save_overrides, normalized, self.config_overrides_path
+                    )
+                except OSError as exc:
+                    raise RpcInvalidArgument("config overrides could not be saved") from exc
+                # Keep the live config model in sync so the UI shows saved
+                # values even when a restart is still required.
+                for key, value in normalized.items():
+                    set_config_value(self.config, key, value)
+                restart = await asyncio.to_thread(
+                    apply_runtime_updates, self, normalized
+                )
+                restart = sorted(set(restart) | set(restart_keys))
+                await _record_admin_audit(
+                    self.session_store,
+                    actor,
+                    "admin.config.update",
+                    "config",
+                    {"keys": sorted(normalized), "restart_required": restart},
+                )
+                return {
+                    "updated": sorted(normalized),
+                    "restart_required": restart,
+                    "config": await asyncio.to_thread(
+                        config_view, self.config, self.config_overrides_path
+                    ),
+                }
+            elif method == "admin.audit.record":
+                actor = _admin_actor(params)
+                action = _admin_required_text(params, "action", _ADMIN_TEXT_MAX)
+                target = _admin_optional_text(params, "target", _ADMIN_TEXT_MAX) or "-"
+                detail = params.get("detail")
+                if detail is not None and not isinstance(detail, dict):
+                    raise RpcInvalidArgument("Parameter 'detail' must be an object.")
+                await _record_admin_audit(
+                    self.session_store, actor, action, target, detail or {}
+                )
+                return {"status": "ok"}
             elif method in ("status.metrics", "status_metrics", "admin.metrics"):
                 return METRICS.snapshot()
             elif method in (
