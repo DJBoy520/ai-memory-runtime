@@ -32,6 +32,8 @@ AI Memory Runtime (AMR) 设计说明与参考文档。
 | [DOC-AMR-09](DOC-AMR-09-CLIENT-2X.md) | 2.x 客户端接入契约、错误码、spool 语义 |
 | [DOC-AMR-10](DOC-AMR-10-DEPLOY-2X.md) | 2.x 部署、systemd、迁移与回滚 |
 | [DOC-AMR-10-DOCKER-UNRAID](DOC-AMR-10-DOCKER-UNRAID.md) | Docker / Unraid 镜像构建、部署与切换 runbook |
+| [HANDOFF-20261216-AMR240](HANDOFF-20261216-AMR240.md) | **2.4.0 会话交接**：生产状态、2.4 改动、配置热加载评估、下一会话清单 |
+| [AUDIT-20261216-CONFIG-RELOAD](AUDIT-20261216-CONFIG-RELOAD.md) | 同厂商不同 provider 的 2.4 配置热加载独立审计 |
 | [CHANGELOG](../CHANGELOG.md) | 版本变更记录 |
 
 ---
